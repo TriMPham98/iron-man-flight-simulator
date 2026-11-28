@@ -467,6 +467,10 @@ export class ShipPart implements Hostile {
     return this.ship;
   }
 
+  get hardened(): boolean {
+    return this.role === 'hull' && this.ship.armed;
+  }
+
   get label(): string {
     return this.role === 'hull' && this.ship.armed ? 'HULL ARMD' : PART_STATS[this.role].label;
   }

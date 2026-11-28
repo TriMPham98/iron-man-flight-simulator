@@ -115,6 +115,10 @@ export class BossPart implements Hostile {
     return this.owner;
   }
 
+  get hardened(): boolean {
+    return this.role === 'core' && this.owner.shielded;
+  }
+
   get label(): string {
     return this.role === 'core' && this.owner.shielded ? 'CORE SHLD' : STATS[this.role].label;
   }

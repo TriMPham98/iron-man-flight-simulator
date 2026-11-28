@@ -243,7 +243,8 @@ describe('Pillar 4B — House Party Protocol (Autonomous Wingmen + Mid-Air Hot-S
     for (let i = 0; i < 90; i++) {
       h.combat.update(1 / 30, 0.2 + i / 30, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
     }
-    expect(h.combat.houseParty.wingmen.some((w) => w.target === enemy)).toBe(true);
+    // They reach it, shoot it, and bring it down
+    expect(enemy.alive).toBe(false);
     expect(h.log.some((e) => e.kind === 'repulsorFire')).toBe(true);
   });
 

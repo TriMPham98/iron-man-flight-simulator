@@ -24,6 +24,8 @@ export interface Hostile {
   readonly whole?: object;
   /** The seekers can't paint it (a jammer): it has to be shot down by hand. */
   readonly noLock?: boolean;
+  /** A hit barely scratches it right now (a shielded core, an armed ship's belt). */
+  readonly hardened?: boolean;
   hp: number;
   readonly maxHp: number;
   alive: boolean;

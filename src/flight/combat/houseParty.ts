@@ -6,6 +6,7 @@ import type { FlightModel } from '../sim/flightModel';
 import { GRAVITY } from '../world/config';
 import { PAD, PAD_Y } from '../world/house';
 import type { Explosions, SurfaceQuery } from './explosions';
+import { segmentToCore } from './hitShape';
 import type { Missiles } from './missiles';
 import { box, frustum, glowMaterial, loft, merge, paint, type V3 } from './modelKit';
 import { hazeAll } from '../render/haze';
@@ -33,6 +34,25 @@ export const HOT_SWAP_CATCH_R = 36;
 export const HOT_SWAP_AUTO_R = 15;
 export const HOT_SWAP_POD_SPEED = 420;
 export const HOT_SWAP_MIN_ALT = 115;
+
+/** Wingman repulsor: damage per bolt, muzzle speed (m/s), and how hard it bends onto its target (1/s). */
+export const WINGMAN_BOLT_DAMAGE = 48;
+const BOLT_SPEED = 820;
+const BOLT_HOMING = 5;
+const BOLT_LIFE = 1.1;
+const BOLT_PAD = 2.2;
+/** Seconds between bolts, plus up to this much jitter so the two suits don't fire in lockstep. */
+const FIRE_INTERVAL = 0.3;
+const FIRE_JITTER = 0.08;
+const FIRE_RANGE = 650;
+const STRAFE_RADIUS = 200;
+/** A wingman reconsiders its target this often (s), and only switches for a clearly better one. */
+const RETARGET_INTERVAL = 1.2;
+const RETARGET_MARGIN = 0.75;
+const MISSILE_INTERVAL = 3.5;
+const MISSILE_DAMAGE = 110;
+/** Hostiles this close to the player count as being on the player's tail. */
+const PEEL_RANGE = 380;
 
 export interface WingmanSuitSpec {
   readonly callsign: string;
@@ -160,7 +180,8 @@ export class WingmanSuit {
   done = false;
   target: Hostile | null = null;
   private fireT = 0.6;
-  private missileT = 4.5;
+  private missileT = 2.5;
+  private retargetT = 0;
   private trailT = 0;
   private readonly orbitSide: number;
   private readonly orbitPhase: number;
@@ -226,8 +247,15 @@ export class WingmanSuit {
     }
 
     // Pick priority target: house-threat (bomber / sam / boss) first, else nearest alive hostile
-    if (!this.target || !this.target.alive) {
-      this.target = pickWingmanTarget(this.pos, playerPos, hostiles);
+    this.retargetT -= dt;
+    if (!this.target || !this.target.alive || this.retargetT <= 0) {
+      this.retargetT = RETARGET_INTERVAL;
+      const keep = this.target?.alive ? this.target : null;
+      const best = pickWingmanTarget(this.pos, playerPos, hostiles);
+      if (!keep || !best || keep.hardened) this.target = best;
+      else if (best !== keep && wingmanScore(this.pos, playerPos, best) < wingmanScore(this.pos, playerPos, keep) * RETARGET_MARGIN) {
+        this.target = best;
+      }
     }
 
     const desired = new THREE.Vector3();
@@ -236,9 +264,9 @@ export class WingmanSuit {
       const toT = this._v.copy(this.target.pos).sub(this.pos);
       const dist = Math.max(1, toT.length());
       const dirT = toT.clone().divideScalar(dist);
-      // Orbit around target at ~240 m to strafe cleanly
+      // Orbit the target to strafe it from inside repulsor range
       const tang = new THREE.Vector3(-dirT.z * this.orbitSide, 0, dirT.x * this.orbitSide);
-      const radial = THREE.MathUtils.clamp((dist - 240) / 260, -0.7, 1.0);
+      const radial = THREE.MathUtils.clamp((dist - STRAFE_RADIUS) / 220, -0.7, 1.0);
       desired.copy(tang).multiplyScalar(0.75).addScaledVector(dirT, radial);
       desired.y = THREE.MathUtils.clamp((this.target.pos.y + 45 - this.pos.y) / 180, -0.5, 0.65);
       desired.normalize();
@@ -251,14 +279,14 @@ export class WingmanSuit {
 
       // Fire twin repulsor bursts at target
       this.fireT -= dt;
-      if (dist < 950 && this.fireT <= 0) {
-        this.fireT = 0.38 + Math.random() * 0.22;
-        const lead = this.target.pos.clone().addScaledVector(this.target.vel, dist / 760);
+      if (dist < FIRE_RANGE && this.fireT <= 0) {
+        this.fireT = FIRE_INTERVAL + Math.random() * FIRE_JITTER;
+        const lead = this.target.pos.clone().addScaledVector(this.target.vel, dist / BOLT_SPEED);
         const shotDir = lead.sub(this.pos).normalize();
         bolts.push({
           p: this.pos.clone().addScaledVector(shotDir, 1.6),
-          v: shotDir.multiplyScalar(760).addScaledVector(this.vel, 0.3),
-          life: 1.8,
+          v: shotDir.multiplyScalar(BOLT_SPEED),
+          life: BOLT_LIFE,
           target: this.target,
         });
         particles.emit('flash', this.pos, this.vel, { scale: 0.14 });
@@ -267,8 +295,8 @@ export class WingmanSuit {
 
       // Occasional wingman micro-rocket salvo
       this.missileT -= dt;
-      if (dist > 320 && dist < 1800 && !this.target.noLock && this.missileT <= 0) {
-        this.missileT = 5.5 + Math.random() * 2.5;
+      if (dist > 250 && dist < 1600 && !this.target.noLock && this.missileT <= 0) {
+        this.missileT = MISSILE_INTERVAL + Math.random() * 1.0;
         missiles.launch({
           team: 'player',
           from: this.pos.clone(),
@@ -277,7 +305,7 @@ export class WingmanSuit {
           coast: 0.15,
           caliber: 0.008,
           length: 0.16,
-          damage: 95,
+          damage: MISSILE_DAMAGE,
         });
         events.emit('missileLaunch', { at: this.pos });
       }
@@ -332,16 +360,27 @@ export class WingmanSuit {
   }
 }
 
+/**
+ * How much a wingman wants `h` (lower is better): close to the wingman and the
+ * player, house threats first, anything on the player's tail next. A target
+ * its bolts would barely scratch (a shielded core, an armed hull) comes last.
+ */
+function wingmanScore(pos: THREE.Vector3, playerPos: THREE.Vector3, h: Hostile): number {
+  const d = pos.distanceTo(h.pos);
+  const dp = playerPos.distanceTo(h.pos);
+  const priorityBias =
+    h.kind === 'bomber' ? 0.35 : h.kind === 'sam' ? 0.55 : h.kind === 'boss' ? 0.6 : h.kind === 'rival' ? 0.65 : 1.0;
+  const peel = dp < PEEL_RANGE ? 0.5 : 1;
+  const hardened = h.hardened ? 20 : 1;
+  return (d * 0.6 + dp * 0.4) * priorityBias * peel * hardened;
+}
+
 function pickWingmanTarget(pos: THREE.Vector3, playerPos: THREE.Vector3, hostiles: readonly Hostile[]): Hostile | null {
   let best: Hostile | null = null;
   let bestScore = Infinity;
   for (const h of hostiles) {
     if (!h.alive) continue;
-    const d = pos.distanceTo(h.pos);
-    const dp = playerPos.distanceTo(h.pos);
-    const priorityBias =
-      h.kind === 'bomber' ? 0.35 : h.kind === 'sam' ? 0.55 : h.kind === 'boss' ? 0.6 : h.kind === 'rival' ? 0.65 : 1.0;
-    const score = (d * 0.6 + dp * 0.4) * priorityBias;
+    const score = wingmanScore(pos, playerPos, h);
     if (score < bestScore) {
       bestScore = score;
       best = h;
@@ -379,6 +418,10 @@ export class HousePartyManager {
   private readonly _v = new THREE.Vector3();
   private readonly _m = new THREE.Matrix4();
   private readonly _q = new THREE.Quaternion();
+  private readonly _prev = new THREE.Vector3();
+  private readonly _dir = new THREE.Vector3();
+  private readonly _s = new THREE.Vector3();
+  private readonly _c = new THREE.Vector3();
 
   constructor(private readonly hazeUniforms?: Record<string, THREE.IUniform>) {
     this.group.name = 'house-party';
@@ -506,18 +549,33 @@ export class HousePartyManager {
       events.emit('jarvis', { text: 'House Party units returning to the Malibu bay, sir.' });
     }
 
-    // Update wingman repulsor bolts
+    // Update wingman repulsor bolts: they bend onto their target and are swept
+    // as segments, so a fast bolt can't step through a drone between frames
     for (let i = this.bolts.length - 1; i >= 0; i--) {
       const b = this.bolts[i];
-      const prev = b.p.clone();
+      const prev = this._prev.copy(b.p);
+      const tgt = b.target?.alive ? b.target : null;
+      if (tgt) {
+        // Steer for where the target will be when the bolt gets there, not where it is
+        const speed = b.v.length();
+        const tgo = b.p.distanceTo(tgt.pos) / Math.max(speed, 1);
+        const want = this._dir.copy(tgt.pos).addScaledVector(tgt.vel, tgo).sub(b.p);
+        if (want.lengthSq() > 1e-6 && speed > 1e-3) {
+          want.normalize();
+          b.v.divideScalar(speed).lerp(want, 1 - Math.exp(-dt * BOLT_HOMING)).normalize().multiplyScalar(speed);
+        }
+      }
       b.p.addScaledVector(b.v, dt);
       b.life -= dt;
       let hit = false;
+      // A bolt sent for one piece of a ship flies past the rest of it
+      const whole = tgt?.whole;
       for (const h of hostiles) {
-        if (!h.alive) continue;
-        if (b.p.distanceToSquared(h.pos) < (h.radius + 2.2) ** 2) {
-          const killed = h.damage(36, b.p, 'repulsor');
-          particles.burst('spark', b.p, 10, 12, undefined, 0.9);
+        if (!h.alive || (whole && h.whole === whole && h !== tgt)) continue;
+        if (segmentToCore(h, prev, b.p, this._s, this._c) < (h.radius + BOLT_PAD) ** 2) {
+          const at = this._s;
+          const killed = h.damage(WINGMAN_BOLT_DAMAGE, at, 'repulsor');
+          particles.burst('spark', at, 10, 12, undefined, 0.9);
           if (killed) onKill(h);
           hit = true;
           break;
