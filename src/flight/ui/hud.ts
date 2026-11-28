@@ -3010,8 +3010,9 @@ export class Hud {
       this.text(g, `BOOTS CUT · ${Math.max(0, Math.round(-m.vel.y))} M/S`, bx, y + 58 * s, 9 * s, AMBER, 'left', MONO, 262 * s - bx);
     } else if (hoverVert === 'DESCEND') {
       this.text(g, '2×Q FREE FALL', bx, y + 58 * s, 9 * s, CYAN_DIM, 'left', MONO, 262 * s - bx);
-    } else {
-      this.text(g, m.grounded ? 'STANDING BY' : `MACH ${m.mach.toFixed(2)}`, bx, y + 58 * s, 9 * s, CYAN_LABEL, 'left', MONO, 262 * s - bx);
+    } else if (m.grounded) {
+      // (Mach reads under the airspeed tape: not repeated here)
+      this.text(g, 'STANDING BY', bx, y + 58 * s, 9 * s, CYAN_LABEL, 'left', MONO, 262 * s - bx);
     }
   }
 
