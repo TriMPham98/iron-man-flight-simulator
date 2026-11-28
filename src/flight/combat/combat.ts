@@ -680,6 +680,7 @@ export class Combat {
       this.events,
       (h) => this.events.emit('kill', { at: h.pos, text: h.kind }),
       this.lost || this.houseHp <= 0,
+      eye,
     );
     this.intercept(dt);
     this.guns.update(dt, this.player, this.ground, this.particles, this.streaks, this.events);
@@ -877,7 +878,9 @@ export class Combat {
         if (Math.hypot(m.pos.x - HOME.x, m.pos.z - HOME.y) > HOUSE_GUARD_R) continue;
         this.engaged.add(m);
         if (Math.random() < S.houseIntercept) {
-          const from = this.house.marks.length ? this.house.marks[0].clone().add(new THREE.Vector3(0, 3, 0)) : new THREE.Vector3(HOME.x, m.pos.y - 100, HOME.y);
+          const from =
+            this.houseCiws.interceptFrom(m.pos) ??
+            (this.house.marks.length ? this.house.marks[0].clone().add(new THREE.Vector3(0, 3, 0)) : new THREE.Vector3(HOME.x, m.pos.y - 100, HOME.y));
           this.zap(from, m, 'house');
         }
       }

@@ -1056,16 +1056,16 @@ export class Hud {
     this.text(g, 'DREADNOUGHT', x0, y - 6 * s, 8 * s, RED, 'left', JARVIS, W / 2 - 6 * s);
     const shield = b.shielded;
     this.text(g, shield ? 'CORE SHIELDED' : 'CORE OPEN', x0 + W, y - 6 * s, 8 * s, shield ? (b.shieldFlash > 0.3 ? WHITE : AMBER) : CYAN, 'right', JARVIS, W / 2 - 6 * s);
-    g.fillStyle = 'rgba(255,255,255,0.14)';
-    g.fillRect(x0, y + 3 * s, W, 4 * s);
-    g.fillStyle = shield ? AMBER : RED;
-    g.fillRect(x0, y + 3 * s, W * hp, 4 * s);
+    // Bars drawn crisp, like the thrust meter and the minimap: no dark shadow halo round them
+    this.meterBar(g, x0, y + 3 * s, W, 4 * s, hp, shield ? AMBER : RED, 'rgba(255,255,255,0.14)');
     // Engines: she falls with the last of them
     const n = b.enginesUp;
-    for (let i = 0; i < 4; i++) {
-      g.fillStyle = i < n ? RED : 'rgba(255,255,255,0.16)';
-      g.fillRect(x0 + i * 12 * s, y + 12 * s, 9 * s, 3 * s);
-    }
+    this.crisp(g, () => {
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = i < n ? RED : 'rgba(255,255,255,0.16)';
+        g.fillRect(x0 + i * 12 * s, y + 12 * s, 9 * s, 3 * s);
+      }
+    });
     this.text(g, 'ENGINES', x0 + 54 * s, y + 14 * s, 7 * s, CYAN_LABEL, 'left', JARVIS, 80 * s);
     if (b.shelling && Math.sin(this.time * 10) > 0) this.text(g, 'CANNON ON THE HOUSE', x0 + W, y + 14 * s, 7 * s, AMBER, 'right', JARVIS, W - 144 * s);
     g.restore();

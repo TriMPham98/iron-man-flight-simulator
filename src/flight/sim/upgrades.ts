@@ -394,8 +394,8 @@ export const UPGRADES: readonly Upgrade[] = [
       ['INTERCEPTS', (l) => (l ? `${Math.round(HOUSE_INTERCEPT[l] * 100)}%` : 'NONE')],
     ],
     perks: [
-      { level: 3, name: 'MALIBU CIWS TURRETS', desc: 'Deploys 2 automated terrace turrets that shred bombers (650 m)' },
-      { level: 5, name: 'STARK PERIMETER GRID', desc: '4 glowing terrace CIWS batteries with 900 m range & rapid fire' },
+      { level: 3, name: 'MALIBU CIWS TURRETS', desc: 'A roof-silo CIWS gun rises to shred bombers and drones (650 m)' },
+      { level: 5, name: 'STARK PERIMETER GRID', desc: 'A second roof gun covers the west wing; both get cyan perimeter rings, 900 m range & faster fire' },
     ],
     apply: (s, l) => {
       s.houseDamage = houseTaken(l);

@@ -181,20 +181,33 @@ describe('Pillar 4A — R&D Capstone Perks (L3 unlock, L5 upgrade)', () => {
 
   it('House Defences L3/L5 deploys visible Malibu CIWS turrets that damage incoming bombers', () => {
     const h = makeHarness();
-    const bomber = h.combat.spawnDrone(new THREE.Vector3(HOME.x + 250, HOME_HEIGHT + 220, HOME.y), new THREE.Vector3(-1, 0, 0), 'bomber');
-    const hpBefore = bomber.hp;
-
     h.combat.spec.houseCiwsTier = 1;
-    for (let i = 0; i < 30; i++) {
+    // A raid well out brings the gun up: hatch opens, it climbs out and runs its slew check
+    h.combat.spawnDrone(new THREE.Vector3(HOME.x + 3000, HOME_HEIGHT + 400, HOME.y), new THREE.Vector3(-1, 0, 0), 'drone');
+    let i = 0;
+    for (; i < 210; i++) h.combat.update(1 / 30, i / 30, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
+    expect(h.log.some((e) => e.kind === 'houseCiws' && e.text === 'lock')).toBe(true);
+
+    // Then a bomber over the house: it slews on, spins up and the rounds fly out to it
+    const bomber = h.combat.spawnDrone(new THREE.Vector3(HOME.x + 120, HOME_HEIGHT + 220, HOME.y), new THREE.Vector3(-1, 0, 0), 'bomber');
+    const hpBefore = bomber.hp;
+    let sawRounds = false;
+    for (const end = i + 150; i < end && bomber.hp >= hpBefore; i++) {
       h.combat.update(1 / 30, i / 30, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
+      sawRounds ||= h.combat.houseCiws.roundsInFlight > 0;
     }
-    expect(h.combat.houseCiws.activeTurretCount).toBe(2);
+    expect(h.combat.houseCiws.activeTurretCount).toBe(1);
     expect(h.combat.houseCiws.range).toBe(CIWS_L3_RANGE);
+    expect(sawRounds).toBe(true);
     expect(bomber.hp).toBeLessThan(hpBefore);
+    expect(h.log.some((e) => e.kind === 'houseCiws' && e.text === 'deploy')).toBe(true);
+    expect(h.log.some((e) => e.kind === 'houseCiws' && e.text === 'doors')).toBe(true);
+    expect(h.log.some((e) => e.kind === 'houseCiws' && e.text === 'lock')).toBe(true);
+    expect(h.log.some((e) => e.kind === 'houseCiws' && e.text === 'fire')).toBe(true);
 
     h.combat.spec.houseCiwsTier = 2;
     h.combat.update(1 / 30, 2, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
-    expect(h.combat.houseCiws.activeTurretCount).toBe(4);
+    expect(h.combat.houseCiws.activeTurretCount).toBe(2);
     expect(h.combat.houseCiws.range).toBe(CIWS_L5_RANGE);
   });
 

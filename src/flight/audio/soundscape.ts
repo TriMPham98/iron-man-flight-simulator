@@ -823,6 +823,31 @@ export class Soundscape {
           for (let i = 0; i < (e.value ?? 4); i++) A.play(SFX.gun, { at, gain: 0.7, vary: 0.06, ref: 40, delay: i * 0.07, duration: 0.35 });
         }
         break;
+      case 'houseCiws':
+        // The house's own Phalanx mounts: hatch servos, the sliced buzz-saw, its echo, rounds striking far off
+        if (e.text === 'fire') {
+          A.play(SFX.ciwsBurst, { at, gain: 0.9, ref: 70, echo: 0.3, offset: Math.random() * 2.85, duration: 0.4, fadeIn: 0.16 });
+        } else if (e.text === 'cease') {
+          A.play(SFX.ciwsTail, { at, gain: 0.9, ref: 70, echo: 0.3 });
+          if ((e.value ?? 0) > 0.5) A.play(SFX.steamHiss, { at, gain: 0.3, rate: 1.1, ref: 8, duration: 0.6, delay: 0.2 });
+        } else if (e.text === 'deploy') {
+          // Locks released: a clack and the hydraulics pressurising
+          A.play(SFX.unclampDry, { at, gain: 0.6, rate: 0.8, ref: 20 });
+          A.play(SFX.electricMotor, { at, gain: 0.35, rate: 0.7, lowpass: 2400, ref: 20, duration: 0.8 });
+        } else if (e.text === 'doors') {
+          A.play(SFX.steamRelease, { at, gain: 0.4, rate: 1.1, ref: 18, duration: 0.9 });
+          A.play(SFX.metalSliding, { at, gain: 0.55, rate: 0.8, ref: 22, duration: 1.3 });
+        } else if (e.text === 'lock') {
+          // Out of the pit and onto its locks
+          A.play(SFX.weaponDeploy, { at, gain: 0.6, rate: 0.75, ref: 20 });
+          A.play(SFX.metalClang, { at, gain: 0.45, rate: 0.7, ref: 20, delay: 0.05 });
+        } else if (e.text === 'stow') {
+          A.play(SFX.weaponStow, { at, gain: 0.55, rate: 0.75, ref: 20 });
+          A.play(SFX.metalSliding, { at, gain: 0.45, rate: 0.8, ref: 22, duration: 1.3, delay: 1.2 });
+        } else if (e.text === 'hit') {
+          A.play(pick([SFX.ping1, SFX.ping2, SFX.ping3, SFX.ping4]), { at, gain: 0.3, vary: 0.12, ref: 30 });
+        }
+        break;
       case 'enemyMissile':
         if (e.value === 1) A.play(SFX.samLaunch, { at, gain: 1, ref: 60, echo: 0.4 });
         else A.play(SFX.missileIgnite, { at, gain: 0.9, vary: 0.05, ref: 40, echo: 0.2 });

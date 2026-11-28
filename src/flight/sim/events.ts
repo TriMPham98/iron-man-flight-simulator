@@ -86,6 +86,8 @@ export type SimEventKind =
   | 'houseLost'
   /** An inbound round shot out of the air (the suit's point defence, or the house's): text = suit / house. */
   | 'intercept'
+  /** The house's CIWS mounts: text = deploy / doors / lock / stow / fire (a slice of the burst) / cease (value = barrel heat) / hit. */
+  | 'houseCiws'
   /** Physics-combat events: hero-landing slam kill, kinetic ram kill, enemy frozen/iced out. */
   | 'heroSlam'
   | 'kineticRam'
