@@ -69,6 +69,9 @@ export const SLAM_GROUND_BONUS = 1.6;
 const SLAM_FALLOFF_AIR = 0.75;
 const SLAM_FALLOFF_GROUND = 0.4;
 
+/** A ground pound (driven in, not fallen): this much more reach and punch than the hardest hero landing. */
+export const POUND_SLAM_SCALE = 1.5;
+
 export interface HeroSlamStats {
   radius: number;
   maxDamage: number;
@@ -318,8 +321,10 @@ export class PhysicsWeapons {
     ground: SurfaceQuery,
     particles: Particles,
     events: EventBus,
+    scale = 1,
   ): HeroSlamResult {
-    const stats = heroSlamStats(impactSpeed);
+    const base = heroSlamStats(impactSpeed);
+    const stats = { ...base, radius: base.radius * scale, maxDamage: base.maxDamage * scale };
     const { radius, maxDamage, intensity } = stats;
     let hits = 0;
     let kills = 0;
@@ -376,7 +381,7 @@ export class PhysicsWeapons {
       ground.foam?.(at.x, at.z, at.x, at.z, Math.min(20, radius * 0.25), 1.4);
     }
 
-    const shake = 0.6 + 1.6 * intensity + (kills > 0 ? 0.5 : 0);
+    const shake = (0.6 + 1.6 * intensity + (kills > 0 ? 0.5 : 0)) * Math.sqrt(scale);
     if (kills > 0) {
       events.emit('heroSlam', { at: ringPos, value: kills });
     }

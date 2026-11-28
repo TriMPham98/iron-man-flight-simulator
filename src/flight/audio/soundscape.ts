@@ -466,6 +466,15 @@ export class Soundscape {
         A.play(SFX.deepBoom, { at, gain: 0.9, ref: 10, echo: 0.3 });
         A.play(SFX.impact, { at, gain: 0.7, ref: 8, delay: 0.02 });
         break;
+      case 'groundPound':
+        if (e.value) {
+          // On top of the hero landing's: a second, lower crater of a boom
+          A.play(SFX.deepBoom, { at, gain: 1.1, rate: 0.7, ref: 12, echo: 0.45, delay: 0.03 });
+          A.play(SFX.heroThud, { at, gain: 0.9, rate: 0.75, lowpass: 700, ref: 10 });
+        } else {
+          A.play(SFX.missileIgnite, { at, gain: 0.7, rate: 0.8, ref: 10, duration: 0.6 });
+        }
+        break;
       case 'splash':
         if (at) this.splash(at, e.value ?? 5);
         break;

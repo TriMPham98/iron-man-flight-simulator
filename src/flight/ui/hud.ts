@@ -384,6 +384,9 @@ export class Hud {
       case 'sonicBoom':
         this.showBanner('MACH 1', 'THROUGH THE BARRIER', WHITE, true);
         break;
+      case 'groundPound':
+        if (e.value) this.showBanner('GROUND POUND', 'SHOCKWAVE', AMBER, true);
+        break;
       case 'freefall':
         if (e.value) this.showBanner('FREE FALL', '2×Q HOVER · Q DIVE · E CATCH', AMBER, true);
         else if (e.text === 'catch') this.showBanner('THRUSTERS LIT', 'CATCHING FALL', CYAN, true);
@@ -603,6 +606,7 @@ export class Hud {
     this.drawAutoLand(g, dt, m, s);
     this.drawTakeoff(g, dt, s);
     this.drawFreefallPrompt(g, dt, m, combat, ground, s);
+    this.drawPoundLock(g, cam, m, combat, s);
     this.drawRefitHint(g, dt, s);
     this.drawLines(g, s);
     this.drawBoss(g, combat, s);
@@ -1441,7 +1445,8 @@ export class Hud {
     const k = H / wf.height;
     const W = wf.width * k;
     const cx = 74 * s;
-    const statusTop = this.h - 142 * s - this.bottomInset;
+    // Above the reactor card, which stacks on the status card
+    const statusTop = this.h - 142 * s - this.bottomInset - 122 * s;
     const top = Math.max(150 * s, statusTop - H - 36 * s);
     const left = cx - W / 2;
     const armor = c.armor;
@@ -2113,7 +2118,7 @@ export class Hud {
     ground: GroundProbe,
     s: number,
   ): void {
-    const active = !m.grounded && m.freefall > 0.35 && !this.autoLand && !this.takeoff && !c.lost && c.down <= 0;
+    const active = !m.grounded && (m.freefall > 0.35 || m.poundTarget !== null) && !this.autoLand && !this.takeoff && !c.lost && c.down <= 0;
     this.freefallAlpha += ((active ? 1 : 0) - this.freefallAlpha) * (1 - Math.exp(-dt / (active ? 0.12 : 0.22)));
     if (this.freefallAlpha < 0.01) return;
     const ra = Math.max(0, m.pos.y - m.hipHeight() - ground.surface(m.pos.x, m.pos.z));
@@ -2122,9 +2127,9 @@ export class Hud {
     const padConnected = [...(navigator.getGamepads?.() ?? [])].some((p) => p && p.connected);
     this.keyPrompt(g, s, {
       key: padConnected ? 'E · Ⓐ' : 'E',
-      title: m.fallTuck > 0.35 ? 'FREE FALL · DIVE' : 'FREE FALL',
-      sub: low ? 'E TO CATCH · PULL UP' : 'E CATCH · Q DIVE · 2×Q HOVER',
-      readout: `▼ ${Math.max(0, Math.round(-m.vel.y))} M/S`,
+      title: m.poundTarget ? 'GROUND POUND' : m.fallTuck > 0.35 ? 'FREE FALL · DIVE' : 'FREE FALL',
+      sub: m.poundTarget ? 'AUTO TRAJECTORY · E ABORT' : low ? 'E TO CATCH · PULL UP' : c.poundLock ? 'E CATCH · Q POUND' : 'E CATCH · Q DIVE · 2×Q HOVER',
+      readout: m.poundTarget ? `▼ ${Math.round(m.speed)} M/S` : `▼ ${Math.max(0, Math.round(-m.vel.y))} M/S`,
       accent,
       subColor: low ? RED : CYAN_DIM,
       alpha: this.freefallAlpha,
@@ -2132,6 +2137,36 @@ export class Hud {
       pop: 1,
       scan: -1,
     });
+  }
+
+  /** Ground-pound lock: a spinning bracket on the target Q would pound (white once driving in), and the range. */
+  private drawPoundLock(g: CanvasRenderingContext2D, cam: THREE.Camera, m: FlightModel, c: Combat, s: number): void {
+    const t = c.poundLock;
+    if (!t || !t.alive) return;
+    const p = this.project(t.pos, cam);
+    if (!p) return;
+    const range = m.pos.distanceTo(t.pos);
+    const driving = m.poundTarget !== null;
+    const col = driving ? WHITE : AMBER;
+    const r = (16 + Math.min(14, range / 60)) * (driving ? 0.85 + 0.15 * Math.sin(this.time * 20) : 1) * s;
+    g.save();
+    g.shadowBlur = 0;
+    g.strokeStyle = col;
+    g.lineWidth = 2 * s;
+    g.translate(p.x, p.y);
+    g.rotate(this.time * (driving ? 5 : 1.6));
+    for (let i = 0; i < 4; i++) {
+      g.rotate(Math.PI / 2);
+      g.beginPath();
+      g.arc(0, 0, r, -0.45, 0.45);
+      g.stroke();
+    }
+    g.restore();
+    g.save();
+    g.fillStyle = WHITE;
+    g.fillRect(p.x - 1.5 * s, p.y - 1.5 * s, 3 * s, 3 * s);
+    g.restore();
+    this.text(g, driving ? `POUND · ${Math.round(range)} M` : `Q POUND · ${Math.round(range)} M`, p.x, p.y - r - 9 * s, 9 * s, col, 'center', JARVIS);
   }
 
   /**
@@ -3024,10 +3059,11 @@ export class Hud {
   private drawReactor(g: CanvasRenderingContext2D, c: Combat, s: number): void {
     const R = c.reactor;
     const W = c.weapons;
-    const x0 = 280 * s;
-    const panelW = 178 * s;
+    // Stacked above the status (thrust) card, same column and width
+    const x0 = 22 * s;
+    const panelW = 248 * s;
     const panelH = 114 * s;
-    const y0 = this.h - 28 * s - this.bottomInset - panelH;
+    const y0 = this.h - 28 * s - this.bottomInset - 114 * s - 8 * s - panelH;
     this.glass(g, x0, y0, panelW, panelH, s);
 
     const oc = R.overchargeActive;
@@ -3495,13 +3531,13 @@ export class Hud {
     const size = 12 * s * this.textScale;
     const lh = 17 * s * this.textScale;
     const gap = 9 * s * this.textScale;
-    // Keep JARVIS subtitles inside the open center channel between Reactor (left) and Weapons (right),
-    // or lift cleanly above them when the viewport is too narrow.
-    const leftBound = 474 * s;
-    const rightBound = this.w - 238 * s;
-    const openChannel = rightBound - leftBound;
+    // JARVIS subtitles sit centered on screen, in the channel between the left
+    // column (status + reactor) and Weapons, mirrored so the block stays
+    // centered; lift above the cards when the viewport is too narrow.
+    const sideClear = 286 * s;
+    const openChannel = this.w - 2 * sideClear;
     const narrowDesktop = !top && openChannel < 260 * s;
-    const x = top || narrowDesktop ? this.w / 2 : (leftBound + rightBound) / 2;
+    const x = this.w / 2;
     const maxW = top
       ? Math.max(180 * s, Math.min(520 * s, this.w - 300 * s))
       : narrowDesktop
@@ -3554,8 +3590,12 @@ export class Hud {
           budget -= rows[r].length + 1;
         }
         if (cursor && (shown < l.text.length || (age < 2.5 && Math.sin(this.time * 9) > 0))) {
-          g.fillStyle = CYAN;
-          g.fillRect(cursor.x + 2 * s, cursor.y - 6 * s, 6 * s, 12 * s);
+          // (crisp: under the HUD's shadow blur the block cursor wore a gray halo)
+          const at = cursor;
+          this.crisp(g, () => {
+            g.fillStyle = CYAN;
+            g.fillRect(at.x + 2 * s, at.y - 6 * s, 6 * s, 12 * s);
+          });
         }
       } else rows.forEach((r, k) => this.text(g, r, x, y0 + k * lh, size, CYAN_DIM, 'center'));
       y = top ? y0 + blockH + lh + gap : y0 - lh - gap;

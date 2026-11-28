@@ -18,6 +18,7 @@ import { groundProbe } from './ground';
 import type { Controls } from './input';
 import { SuitDriver } from './suitDriver';
 import { Combat } from '../combat/combat';
+import { pickPoundTarget } from '../combat/groundPound';
 import type { SuitVariant } from '../net/protocol';
 import type { WarMachinePack } from '../net/suitVisuals';
 import { EventBus } from './events';
@@ -237,8 +238,22 @@ export class Game {
     i.glide = 0;
     if (m.grounded || m.immersion > 0.3 || this.combat.down > 0 || this.autoLand) {
       this.freefall = false;
+      m.cancelPound();
     } else {
-      if (c.freefallToggle) this.freefall = !this.freefall;
+      // Q with a ground target marked dives head first into a ground pound
+      // (the second tap of a 2×Q, already pounding, doesn't also drop it into a fall)
+      const lock = this.combat.poundLock;
+      if (c.pressed.has('KeyQ') && lock && !m.poundTarget) {
+        const at = lock.pos.clone();
+        at.y = this.ground.surface(at.x, at.z);
+        m.startPound(at);
+        this.freefall = false;
+        this.events.emit('groundPound', { at: m.pos, value: 0 });
+      } else if (c.freefallToggle && !m.poundTarget) {
+        this.freefall = !this.freefall;
+      }
+      // (E, or the boost, pulls out of it)
+      if (m.poundTarget && (c.pressed.has('KeyE') || c.vertical > 0.15 || c.boost)) m.cancelPound();
       if (c.freefall) this.freefall = true;
       if (this.freefall && !c.freefallToggle && (c.pressed.has('KeyE') || c.vertical > 0.15 || c.boost || c.throttle > 0.15)) {
         this.freefall = false;
@@ -342,6 +357,7 @@ export class Game {
     this.events.time = this.time;
     this.acc += dt;
     this.model.power += ((this.combat.down > 0 ? 0 : 1) - this.model.power) * (1 - Math.exp(-dt / 0.25));
+    this.lockPound();
     const h = 1 / PHYSICS_HZ;
     let steps = 0;
     while (this.acc >= h && steps < 12) {
@@ -497,6 +513,20 @@ export class Game {
     // (high-g vapour off the back and the tips: GVaporFx)
   }
 
+  /** Ground pound: in the air, mark the ground target 2×Q would drive the suit down onto. */
+  private lockPound(): void {
+    const m = this.model;
+    const c = this.combat;
+    const prev = c.poundLock;
+    let lock: typeof prev = null;
+    if (m.poundTarget) lock = prev && prev.alive ? prev : null;
+    else if (!m.grounded && !this.autoLand && c.down <= 0 && !c.lost && m.immersion < 0.3) {
+      lock = pickPoundTarget(m.pos, this.rig.aim(this._aim), c.hostiles, this.ground, prev);
+    }
+    if (lock && lock !== prev) this.events.emit('lockTick', { at: lock.pos, value: 1 });
+    c.poundLock = lock;
+  }
+
   private onContact(): void {
     const m = this.model;
     if (m.contact === 'none') return;
@@ -507,7 +537,12 @@ export class Game {
     if (m.contact === 'heroLanding') {
       // Harder the arrival, the bigger the ring
       const k = THREE.MathUtils.clamp((m.impactSpeed - 7) / 30, 0, 1);
-      this.rig.shake += 1.2 + this.combat.onHeroLanding(below, m.impactSpeed);
+      const pound = m.poundHit;
+      this.rig.shake += (pound ? 2.4 : 1.2) + this.combat.onHeroLanding(below, m.impactSpeed, pound);
+      if (pound) {
+        this.hitStop.trigger(0.09, 0.08);
+        this.events.emit('groundPound', { at: below, value: 1 });
+      }
       // A ring of dust blown flat off the impact, low and quick to settle
       for (let i = 0; i < 22; i++) {
         const a = (i / 22) * Math.PI * 2;

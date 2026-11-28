@@ -16,7 +16,7 @@ import { Frigate, type ShipPart } from './frigate';
 import { HouseCiws } from './houseCiws';
 import { HOUSE_PARTY_KEY, HousePartyManager } from './houseParty';
 import { Missiles, type Missile } from './missiles';
-import { PhysicsWeapons } from './physicsWeapons';
+import { POUND_SLAM_SCALE, PhysicsWeapons } from './physicsWeapons';
 import { PlayerWeapons } from './playerWeapons';
 import { RivalSuit } from './rivalSuit';
 import { SamSite, samSites } from './sams';
@@ -121,6 +121,8 @@ export class Combat {
   /** The supersonic rival powered-armour ace, while there is one. */
   rival: RivalSuit | null = null;
   readonly hostiles: Hostile[] = [];
+  /** The ground target Q would pound, or the one being pounded (set by Game each frame). */
+  poundLock: Hostile | null = null;
   /**
    * Multiplayer: the wingman's suit as the enemy sees it (the host's AI picks
    * whichever pilot is nearer). Hits on it are only for show here: each pilot
@@ -783,8 +785,8 @@ export class Combat {
   }
 
   /** Hero-landing ground-slam shockwave; returns extra camera shake. */
-  onHeroLanding(at: THREE.Vector3, impactSpeed: number): number {
-    return this.physics.onHeroLanding(at, impactSpeed, this.hostiles, this.ground, this.particles, this.events).shake;
+  onHeroLanding(at: THREE.Vector3, impactSpeed: number, pound = false): number {
+    return this.physics.onHeroLanding(at, impactSpeed, this.hostiles, this.ground, this.particles, this.events, pound ? POUND_SLAM_SCALE : 1).shake;
   }
 
   /** Mach 1 physical shockwave cone: knocks light aircraft off course & detonates nearby enemy missiles. */

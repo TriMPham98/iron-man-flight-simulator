@@ -90,6 +90,8 @@ export type SimEventKind =
   | 'houseCiws'
   /** Physics-combat events: hero-landing slam kill, kinetic ram kill, enemy frozen/iced out. */
   | 'heroSlam'
+  /** Ground pound: value 0 = driving in, 1 = the impact. */
+  | 'groundPound'
   | 'kineticRam'
   | 'enemyIced'
   | 'iceKill'

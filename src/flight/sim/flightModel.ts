@@ -155,6 +155,13 @@ export const GLIDE_PITCH = 0.62;
 /** Palms and limbs steering a fall (m/s²). */
 const FALL_STEER = 4.5;
 const FALL_DIVE_STEER = 7;
+/** Ground pound: the slowest it drives in (m/s; quicker out of flight, it keeps what it had). */
+export const POUND_SPEED_MIN = 190;
+const POUND_SPEED_MAX = 340;
+/** How hard the guidance bends the path onto the line at the target (m/s², ~26 g: a cruise straight down in about a second). */
+const POUND_ACC = 260;
+/** Gives up a pound that hasn't hit in this long (s). */
+const POUND_TIMEOUT = 8;
 /** Palm jets braking (X) against the travel (m/s²). */
 const PALM_BRAKE = 9;
 /**
@@ -443,6 +450,19 @@ export class FlightModel {
   autoLand = false;
   /** Auto-land is flying the boosted leg back to the pad (see {@link HOME_R}), not the run-in. */
   homing = false;
+  /**
+   * Ground pound in progress: the point the suit is driving into (null when
+   * not pounding). Head first on the boost, flown nose-down onto it from
+   * wherever it was, at {@link POUND_SPEED_MIN}+ m/s; the stick is set aside.
+   */
+  poundTarget: THREE.Vector3 | null = null;
+  /** The hero landing this step was a ground pound's. */
+  poundHit = false;
+  private readonly poundAt = new THREE.Vector3();
+  private readonly _qId = new THREE.Quaternion();
+  private readonly poundIn: FlightInput = EMPTY_INPUT();
+  private poundSpeed = 0;
+  private poundT = 0;
   /** The pilot's input as auto-land's boosted leg flies it. */
   private readonly homeIn = EMPTY_INPUT();
   /** The pilot's input as auto-land's run-in flies it, and the heading it faces the pad on (rad). */
@@ -512,7 +532,20 @@ export class FlightModel {
   constructor(readonly ground: GroundProbe) {}
 
   /** Stand on the ground at a point, facing a heading (rad, 0 = +Z). */
+  /** Drive into a ground pound onto this point (from flight, a hover or a fall). */
+  startPound(at: THREE.Vector3): void {
+    if (this.grounded) return;
+    this.poundTarget = this.poundAt.copy(at);
+    this.poundSpeed = clamp(this.speed, POUND_SPEED_MIN, POUND_SPEED_MAX);
+    this.poundT = 0;
+  }
+
+  cancelPound(): void {
+    this.poundTarget = null;
+  }
+
   placeOnGround(x: number, z: number, heading: number): void {
+    this.poundTarget = null;
     this.pos.set(x, this.ground.surface(x, z) + this.hipHeight(), z);
     this.vel.set(0, 0, 0);
     this.q.setFromAxisAngle(UP, heading);
@@ -623,6 +656,7 @@ export class FlightModel {
 
   step(dt: number, input: FlightInput): void {
     this.contact = 'none';
+    this.poundHit = false;
     this.crouch = Math.max(0, this.crouch - dt);
     this.strafeDashCooldown = Math.max(0, this.strafeDashCooldown - dt);
     if (input.strafeDash) this.strafeDash(input.strafeDash);
@@ -648,6 +682,9 @@ export class FlightModel {
     const landing = this.autoLand && !this.homing;
     if (landing) input = this.faceInput(input);
     if (!input.boost) this.boostLatch = false;
+    if (this.poundTarget && ((this.poundT += dt) > POUND_TIMEOUT || this.power < 0.5)) this.poundTarget = null;
+    const pound = this.poundTarget;
+    if (pound) input = this.poundInput(pound);
     const falling = Boolean(input.freefall) && this.power > 0.5;
     this.freefall += ((falling ? 1 : 0) - this.freefall) * approach(dt, falling ? 0.25 : 0.4);
     const dive = falling ? clamp(-input.vertical, 0, 1) : 0;
@@ -690,7 +727,7 @@ export class FlightModel {
     // X drops it out of flight at once (not once the throttle has run
     // down): the body is the brakes' now, free to swing round onto the aim
     // (in the water it's the hover computer's job to get it out first)
-    const wantFlight = !falling && !input.brake && !landing && this.immersion < 0.5 && (this.boosting || this.speedCmd > 28 || (speed > 40 && !input.stance));
+    const wantFlight = pound !== null || !falling && !input.brake && !landing && this.immersion < 0.5 && (this.boosting || this.speedCmd > 28 || (speed > 40 && !input.stance));
     const flightGoal = wantFlight && !this.grounded ? 1 : 0;
     // Already quick (out of a flare), the body swings straight back over
     const riseTau = THREE.MathUtils.lerp(0.55, 0.3, smooth(40, 120, speed));
@@ -1177,6 +1214,16 @@ export class FlightModel {
       if (over > 0) acc.addScaledVector(vDir, over * this.airbrake);
     }
 
+    if (pound) {
+      // Pounding: the guidance flies the path down the line at the target at
+      // the pound's speed, in place of what the wing, the boost, gravity and
+      // the air would make of it (the body's nose follows it round)
+      const to = this._v.copy(pound).sub(this.pos);
+      to.y += this.hipHeight();
+      acc.copy(to.normalize()).multiplyScalar(this.poundSpeed).sub(this.vel).multiplyScalar(6);
+      const al = acc.length();
+      if (al > POUND_ACC) acc.multiplyScalar(POUND_ACC / al);
+    }
     this.vel.addScaledVector(acc, dt);
     if (dashing) {
       this.strafeDashActive = Math.max(0, this.strafeDashActive - dt);
@@ -1203,6 +1250,13 @@ export class FlightModel {
     const pull = THREE.MathUtils.lerp(felt.dot(liftAxis), felt.length(), this.swing);
     this.gLoad += (pull / GRAVITY - this.gLoad) * approach(dt, 0.25);
 
+    // Pounding, the body dives head first down its path: swung onto it
+    // quicker than the attitude loop would turn it nose-down
+    if (pound && this.speed > 1) {
+      const head = this._t.set(0, 1, 0).applyQuaternion(this.bodyQuaternion(this._q));
+      const swing = this._q2.setFromUnitVectors(head, this._n.copy(this.vel).normalize());
+      this.q.premultiply(swing.slerp(this._qId, 1 - approach(dt, 0.12))).normalize();
+    }
     this.collide(input);
     this.syncGait(dt);
   }
@@ -1446,6 +1500,18 @@ export class FlightModel {
     out.y = Math.max((vy - this.vel.y) * 4, -GRAVITY * (1 - AUTOLAND_LIFT));
   }
 
+  /** A ground pound flies itself: nose on the target, the boost lit, the stick let go. */
+  private poundInput(at: THREE.Vector3): FlightInput {
+    const i = this.poundIn;
+    i.aim.copy(at).sub(this.pos).normalize();
+    i.boost = true;
+    i.brake = i.stance = i.freefall = false;
+    i.lateral = i.forward = i.vertical = i.glide = 0;
+    i.throttle = 1;
+    i.strafeDash = 0;
+    return i;
+  }
+
   /**
    * Auto-land's boosted leg home: decide whether it's flying one (see
    * {@link HOME_R}), and if so fly it as a pilot would — the boost lit,
@@ -1652,7 +1718,8 @@ export class FlightModel {
     // (plus a beat clear of the deck), so the two can never trade places on
     // alternate steps
     const idle = input.vertical <= 0.05 && this.airT > HOP_GUARD;
-    if (gentle && idle) {
+    // (a pound comes in at whatever angle it has: it always lands as one)
+    if (gentle && idle && !this.poundTarget) {
       // Settled on the deck: boots down, weight on the legs
       if (!this.grounded) {
         this.contact = into > 3.5 ? 'touchdown' : 'landed';
@@ -1667,8 +1734,8 @@ export class FlightModel {
       this.speedCmd = 0;
       return;
     }
-    if (into <= 0.5) return;
-    if ((gentle || (into < 7 && tangential > 30))) {
+    if (into <= 0.5 && !this.poundTarget) return;
+    if ((gentle || (into < 7 && tangential > 30)) && !this.poundTarget) {
       // Brushing the ground on the way up, or skimming it flat out: no
       // bounce, no event — the suit rides along the surface
       this.vel.addScaledVector(n, into);
@@ -1677,6 +1744,15 @@ export class FlightModel {
     // Anything harder is a hero landing — whatever it came in at, the
     // knees, a boot and a fist take it all (the ground never hurts the suit)
     this.contact = 'heroLanding';
+    this.poundHit = this.poundTarget !== null;
+    this.poundTarget = null;
+    // (out of a head-first dive it flips to land on its boots and a fist, facing the way it came in)
+    if (this.poundHit) {
+      const hv = Math.hypot(this.vel.x, this.vel.z);
+      this.q.setFromAxisAngle(UP, hv > 1 ? Math.atan2(this.vel.x, this.vel.z) : this.heading);
+      this.omega.set(0, 0, 0);
+      this.posture = this.postureVel = this.leanPrev = 0;
+    }
     this.impactSpeed = Math.min(into, 45);
     this.vel.set(0, 0, 0);
     this.grounded = true;
