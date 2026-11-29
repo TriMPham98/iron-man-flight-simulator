@@ -62,6 +62,9 @@ const HOUSE_HIT_R = 45;
 const HOUSE_GUARD_R = 420;
 /** Scorch marks the roofs keep before the oldest goes. */
 const MAX_SCORCH = 24;
+/** How long a burnt-out launcher stays where it died (s), and the most left lying about. */
+const WRECK_LIFE = 50;
+const MAX_WRECKS = 6;
 
 let scorchMat: THREE.MeshStandardMaterial | null = null;
 const SCORCH_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -187,6 +190,8 @@ export class Combat {
   private readonly player: PlayerTarget;
   readonly house: HouseTarget;
   private readonly scorch: THREE.Mesh[] = [];
+  /** Burnt-out launchers left where they died, and how long each has left (s). */
+  private readonly wrecks: { mesh: THREE.Object3D; life: number }[] = [];
   /** Seconds since JARVIS last called out the shelling. */
   private shellCallT = 99;
 
@@ -334,6 +339,8 @@ export class Combat {
   clearHostiles(): void {
     for (const d of this.drones) this.group.remove(d.mesh);
     for (const s of this.sams) this.group.remove(s.mesh);
+    for (const w of this.wrecks) this.group.remove(w.mesh);
+    this.wrecks.length = 0;
     for (const f of this.ships) this.group.remove(f.mesh);
     if (this.boss) this.group.remove(this.boss.mesh);
     this.boss = null;
@@ -699,7 +706,9 @@ export class Combat {
         if (h.kind === 'sam') {
           this.explosions.blast(h.pos, 10, { debris: 14, burn: true });
           const sam = h as SamSite;
-          sam.mesh.visible = false;
+          sam.wreck();
+          hazeAll(sam.mesh, this.hazeUniforms);
+          this.explosions.burn(sam.pos, WRECK_LIFE * 0.6, 3);
         } else if (h.kind === 'ship') {
           const part = h as ShipPart;
           part.ship.partDestroyed(part, this.explosions, this.events);
@@ -737,7 +746,11 @@ export class Combat {
     for (let i = this.sams.length - 1; i >= 0; i--) {
       const s = this.sams[i];
       if (!s.alive) {
-        this.group.remove(s.mesh);
+        // (a burnt-out launcher stays where it died a while; one that never blew, a puppet's, just goes)
+        if (s.wrecked) {
+          this.wrecks.push({ mesh: s.mesh, life: WRECK_LIFE });
+          if (this.wrecks.length > MAX_WRECKS) this.group.remove(this.wrecks.shift()!.mesh);
+        } else this.group.remove(s.mesh);
         this.sams.splice(i, 1);
         this.hostiles.splice(this.hostiles.indexOf(s), 1);
       }
@@ -769,6 +782,14 @@ export class Combat {
     }
     if (this.reactor.overchargeActive && this.down <= 0) {
       emitOverchargeArcs(dt, this.model.pos, this.model.vel, this.particles, this.streaks);
+    }
+    for (let i = this.wrecks.length - 1; i >= 0; i--) {
+      const w = this.wrecks[i];
+      w.life -= dt;
+      if (w.life <= 0) {
+        this.group.remove(w.mesh);
+        this.wrecks.splice(i, 1);
+      }
     }
     this.explosions.update(dt);
     this.streaks.end();

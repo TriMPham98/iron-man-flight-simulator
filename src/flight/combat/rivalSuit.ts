@@ -316,6 +316,9 @@ function plumeConeGeo(): THREE.BufferGeometry {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const ORIGIN = new THREE.Vector3();
 let nextRivalId = 12000;
 
 export class RivalSuit implements Hostile {
@@ -408,6 +411,7 @@ export class RivalSuit implements Hostile {
   private vaporT = 0;
   private frostT = 0;
   private smokeT = 0;
+  private hurtT = 0;
   private flybyDone = false;
   private icingHinted = false;
   private beamWarned = false;
@@ -882,6 +886,18 @@ export class RivalSuit implements Hostile {
     this.poseArms(dt, this.burst > 0 ? 'fire' : boosting ? 'dash' : 'flight', t);
     this.updatePlumes(t, boosting ? 1.5 : 0.75 + 0.35 * flightness, true);
     this.updateFrostMaterial();
+
+    // Battle damage: under 40 % armour the plating trails smoke, and sparks spit off it below 20 %
+    if (this.hp < this.maxHp * 0.4 && dist < 2600) {
+      this.hurtT += dt;
+      if (this.hurtT > 0.04) {
+        this.hurtT = 0;
+        const back = this._b.set(0, 0.25, -0.35).applyQuaternion(this.q).add(this.pos);
+        const drift = this._v.copy(this.vel).multiplyScalar(-0.05);
+        particles.emit(this.hp < this.maxHp * 0.2 ? 'darkSmoke' : 'smoke', back, drift, { scale: 0.35, life: 0.8 });
+        if (this.hp < this.maxHp * 0.2 && Math.random() < 0.35) particles.burst('spark', back, 3, 6, drift, 1.2);
+      }
+    }
 
     // Supersonic Mach vapor & contrail bursts
     if (nextSpeed > SPEED_OF_SOUND * 0.94) {
@@ -1374,13 +1390,13 @@ export class RivalSuit implements Hostile {
   }
 
   private syncTransform(forwardDir: THREE.Vector3, roll: number): void {
-    const f = forwardDir.lengthSq() > 1e-6 ? forwardDir : new THREE.Vector3(0, 0, 1);
-    const upRef = Math.abs(f.y) > 0.96 ? new THREE.Vector3(1, 0, 0) : UP;
-    this._m.lookAt(new THREE.Vector3(), f, upRef);
+    const f = forwardDir.lengthSq() > 1e-6 ? forwardDir : Z_AXIS;
+    const upRef = Math.abs(f.y) > 0.96 ? X_AXIS : UP;
+    this._m.lookAt(ORIGIN, f, upRef);
     this.q.setFromRotationMatrix(this._m);
     // lookAt points -Z at target; model faces +Z
     this.q.multiply(this._q2.setFromAxisAngle(UP, Math.PI));
-    this.q.multiply(this._q2.setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
+    this.q.multiply(this._q2.setFromAxisAngle(Z_AXIS, roll));
     this.mesh.position.copy(this.pos);
     this.mesh.quaternion.copy(this.q);
     this.body.rotation.x = this.posture;

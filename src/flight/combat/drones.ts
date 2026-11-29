@@ -4,7 +4,7 @@ import type { Streaks } from '../fx/streaks';
 import type { EventBus } from '../sim/events';
 import type { Explosions, SurfaceQuery } from './explosions';
 import type { Missiles } from './missiles';
-import { box, glowMaterial, loft, merge, paint, type V3 } from './modelKit';
+import { beam, box, glowMaterial, loft, merge, paint, type V3 } from './modelKit';
 import type { DamageKind, Hostile, HostileKind, HouseTarget, PlayerTarget } from './types';
 
 /**
@@ -145,11 +145,38 @@ function droneGeometry() {
   ];
   body.push(loft([nozzle(-1.72, 0.31, -0.07, 0.15), nozzle(-2.08, 0.26, -0.03, 0.1)], C.dark, [false, false]));
   glow.push(paint(new THREE.PlaneGeometry(0.44, 0.11).rotateY(Math.PI).translate(0, 0.035, -2.05), new THREE.Color(1, 0.45, 0.12), 3));
-  // Weapons-bay doors on the belly
+  // Weapons-bay doors on the belly, with the sawtooth edges stealth doors have
   body.push(box(0.36, 0.02, 1.0, C.edge, 0, -0.2, 0.15));
+  for (const z of [0.65, -0.35]) {
+    for (let k = 0; k < 4; k++) {
+      const x = -0.135 + k * 0.09;
+      const tip = z > 0 ? z + 0.07 : z - 0.07;
+      body.push(loft([[[x - 0.045, -0.211, z], [x + 0.045, -0.211, z], [x, -0.211, tip]], [[x - 0.045, -0.218, z], [x + 0.045, -0.218, z], [x, -0.218, tip]]], C.dark));
+    }
+  }
+  // Gear doors: nose gear under the chin, mains under the wing roots
+  body.push(box(0.13, 0.012, 0.42, C.edge, 0, -0.18, 1.02));
+  for (const s of [-1, 1]) body.push(box(0.2, 0.012, 0.5, C.edge, s * 0.52, -0.1, -0.3));
+  // Air-data probe on the nose; blade antennas above and below the spine
+  body.push(beam([0, 0, 2.28], [0, 0, 2.62], 0.008, C.dark, 6));
+  body.push(
+    loft([[[0, 0.31, -0.62], [0.008, 0.31, -0.78], [-0.008, 0.31, -0.78]], [[0, 0.44, -0.74], [0.005, 0.44, -0.8], [-0.005, 0.44, -0.8]]], C.edge),
+    loft([[[0, -0.19, -0.9], [0.008, -0.19, -1.04], [-0.008, -0.19, -1.04]], [[0, -0.29, -1.0], [0.005, -0.29, -1.05], [-0.005, -0.29, -1.05]]], C.edge),
+  );
+  // The engine's compressor face down the intake, a spinner in the middle
+  body.push(paint(new THREE.CircleGeometry(0.2, 14).scale(1.2, 0.5, 1).translate(0, 0.31, 0.956), C.edge));
+  body.push(paint(new THREE.ConeGeometry(0.04, 0.05, 8).rotateX(Math.PI / 2).translate(0, 0.31, 0.982), C.flap));
+  // Elevon actuator fairings on the wing undersides
+  for (const s of [-1, 1]) for (const x of [0.75, 1.45]) body.push(box(0.05, 0.035, 0.32, C.flap, s * x, -0.07, -0.8));
   // Chin sensor ball with the red eye in it
   body.push(paint(new THREE.SphereGeometry(0.1, 12, 8).translate(0, -0.11, 1.55), C.glass));
   glow.push(paint(new THREE.CircleGeometry(0.06, 12).scale(1.4, 0.8, 1).translate(0, -0.11, 1.656), new THREE.Color(1, 0.06, 0.02), 6));
+  // Dim formation-light strips down the flanks and on the fins (seen close in, by night)
+  for (const s of [-1, 1]) {
+    glow.push(beam([s * 0.412, -0.02, 1.33], [s * 0.512, -0.02, 0.85], 0.008, new THREE.Color(0.18, 0.72, 0.32)));
+  }
+  // Hot afterbody glow on the nozzle lip
+  glow.push(paint(new THREE.PlaneGeometry(0.52, 0.03).rotateY(Math.PI).translate(0, 0.11, -2.07), new THREE.Color(1, 0.3, 0.08), 1.2));
 
   // Lo LOD (350–1400 m): clean delta dart without pylons/missiles/sensor-ball/intake/bay details
   const loBody: THREE.BufferGeometry[] = [];
@@ -221,6 +248,24 @@ function exhaustTexture(): THREE.Texture {
 }
 
 let nextId = 1;
+
+/** LOD switch slack (share of the distance), so a level doesn't flicker on the boundary. */
+export const LOD_HYSTERESIS = 0.08;
+/** Effects (damage smoke, wingtip vapour) are only drawn this close to the suit (m). */
+const FX_RANGE = 2600;
+/** Pulling more than this (g) near the suit, low and in damp air, it draws vapour off its wingtips. */
+const VAPOR_G = 5;
+const VAPOR_CEILING = 7000;
+
+const UP = new THREE.Vector3(0, 1, 0);
+const FWD = new THREE.Vector3(0, 0, 1);
+const ORIGIN = new THREE.Vector3();
+/** lookAt points −Z at the target; the model's nose is +Z. */
+const NOSE_FLIP = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
+const _rollQ = new THREE.Quaternion();
+const _s0 = new THREE.Vector3();
+const _s1 = new THREE.Vector3();
+const _s2 = new THREE.Vector3();
 
 export interface Round {
   p: THREE.Vector3;
@@ -401,6 +446,8 @@ export class Drone implements Hostile {
       const r = radome();
       hi.add(new THREE.Mesh(r.body, bMat), new THREE.Mesh(r.glow, mats.glow));
     }
+    // (switch distances grow with the airframe: a bomber three times the size keeps its detail three times as far)
+    const reach = Math.max(1, sp.scale[2]);
     lod.addLevel(hi, 0);
 
     const lo: THREE.Object3D =
@@ -411,9 +458,9 @@ export class Drone implements Hostile {
             return grp;
           })()
         : new THREE.Mesh(g.loBody, bMat);
-    lod.addLevel(lo, 350);
+    lod.addLevel(lo, 350 * reach, LOD_HYSTERESIS);
 
-    lod.addLevel(new THREE.Mesh(g.proxyBody, bMat), 1400);
+    lod.addLevel(new THREE.Mesh(g.proxyBody, bMat), 1400 * reach, LOD_HYSTERESIS);
     frame.add(lod);
 
     if (sp.role === 'bomber') {
@@ -486,7 +533,7 @@ export class Drone implements Hostile {
     const dist = toP.length();
 
     if (this.mode === 'dying') {
-      // Falling wreck: nose drops, it rolls, burns and smokes
+      // Falling wreck: nose drops, it rolls, burns and smokes; the engine is out
       this.vel.y -= 9.81 * dt * 1.4;
       this.vel.multiplyScalar(Math.exp(-0.15 * dt));
       this.pos.addScaledVector(this.vel, dt);
@@ -494,10 +541,11 @@ export class Drone implements Hostile {
       this.smokeT += dt;
       while (this.smokeT > 0.025) {
         this.smokeT -= 0.025;
-        particles.emit('darkSmoke', this.pos, this._w.set(0, 1, 0), { scale: 0.45 * big, life: 0.6 });
-        particles.emit('fire', this.pos, this._w.copy(this.vel).multiplyScalar(-0.05), { scale: 0.45 * big });
+        particles.emit('darkSmoke', this.pos, _s0.set(0, 1, 0), { scale: 0.45 * big, life: 0.6 });
+        particles.emit('fire', this.pos, _s0.copy(this.vel).multiplyScalar(-0.05), { scale: 0.45 * big });
       }
-      this.orient(dt, this.vel.clone().normalize(), 0);
+      this.exhaust.visible = false;
+      this.orient(_s1.copy(this.vel).normalize(), this.roll);
       if (this.pos.y < ground.surface(this.pos.x, this.pos.z) + 1) {
         explosions.blast(this.pos, 7 * Math.sqrt(big), { debris: 10, burn: !ground.isWater(this.pos.x, this.pos.z) });
         this.crashed = true;
@@ -511,30 +559,29 @@ export class Drone implements Hostile {
       this.vel.multiplyScalar(Math.exp(-0.04 * dt));
       this.pos.addScaledVector(this.vel, dt);
       this.roll += (this.id % 2 === 0 ? 3.2 : -3.2) * dt;
-      this.orient(dt, this.vel.lengthSq() > 1 ? this.vel.clone().normalize() : dir, this.roll);
+      this.orient(this.vel.lengthSq() > 1 ? _s1.copy(this.vel).normalize() : dir, this.roll);
       this.exhaust.material.opacity = 0;
       return;
     }
 
     // ── Brain ──────────────────────────────────────────────────────────
-    let want = new THREE.Vector3();
+    const want = this._want.set(0, 0, 0);
     const facing = dist > 1 ? dir.dot(toP) / dist : 0;
     if (this.passive) {
       want.copy(dir);
     } else if (spec.role === 'jammer' && this.mode !== 'break') {
       // Stand off: circle the suit out of its reach, above it; run when it closes
-      const away = toP.clone().setY(0).normalize().negate();
+      const away = _s0.copy(toP).setY(0).normalize().negate();
       if (dist < JAM_FLEE) want.copy(away).setY(0.12);
       else {
-        const tangent = new THREE.Vector3(-away.z, 0, away.x).multiplyScalar(this.orbit);
-        want.copy(tangent).addScaledVector(away, THREE.MathUtils.clamp((JAM_STANDOFF - dist) / 600, -1, 1));
+        want.set(-away.z * this.orbit, 0, away.x * this.orbit).addScaledVector(away, THREE.MathUtils.clamp((JAM_STANDOFF - dist) / 600, -1, 1));
         want.y = THREE.MathUtils.clamp((player.pos.y + 350 - this.pos.y) / 400, -0.3, 0.3);
       }
       want.normalize();
       this.mode = 'attack';
       if (this.threatened > 0.5 && Math.random() < dt * 1.5) this.setMode('break');
     } else if (spec.role === 'bomber' && house && house.marks.length) {
-      want.copy(this.bomb(dt, dir, house, missiles, explosions, events));
+      this.bomb(dt, dir, house, missiles, explosions, events, want);
     } else switch (this.mode) {
       case 'patrol':
         // Orbit the patrol point until the suit comes near (or is seen firing)
@@ -553,20 +600,20 @@ export class Drone implements Hostile {
       }
       case 'extend':
         // Run out past the suit, then come round
-        want.copy(dir).addScaledVector(toP.clone().normalize(), -0.4).setY(dir.y * 0.5 + 0.15).normalize();
+        want.copy(dir).addScaledVector(_s0.copy(toP).normalize(), -0.4).setY(dir.y * 0.5 + 0.15).normalize();
         // (an interceptor is already a long way out by then: it comes straight round)
         if (this.modeT > (this.type === 'interceptor' ? 1.5 : 3.5 + Math.random() * 2)) this.setMode('attack');
         break;
       case 'break': {
         // Hard jinking turn across the threat
-        const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(Math.sin(t * 1.3 + this.jink) > 0 ? 1 : -1);
-        want.copy(dir).addScaledVector(side, 1.6).add(new THREE.Vector3(0, Math.sin(t * 2.1 + this.jink) * 0.6, 0)).normalize();
+        const side = Math.sin(t * 1.3 + this.jink) > 0 ? 1 : -1;
+        want.set(dir.x - dir.z * side * 1.6, dir.y + Math.sin(t * 2.1 + this.jink) * 0.6, dir.z + dir.x * side * 1.6).normalize();
         if (this.modeT > 2.5) this.setMode('attack');
         break;
       }
     }
     // Terrain avoidance: look ahead and pull up hard if low
-    const ahead = this.pos.clone().addScaledVector(this.vel, 2.5);
+    const ahead = _s0.copy(this.pos).addScaledVector(this.vel, 2.5);
     const floor = Math.max(ground.surface(ahead.x, ahead.z), ground.surface(this.pos.x, this.pos.z), 0);
     // …judged from where the dive is taking it: the height it will lose
     // pulling out at its own g (a fast one needs a lot of sky, and one that
@@ -589,23 +636,34 @@ export class Drone implements Hostile {
     const turnScale = (1 - this.icing * 0.5) * (this.destabilized > 0 ? 0.25 : 1);
     const maxRate = ((spec.g * 9.81) / Math.max(speed, 80)) * turnScale;
     const ang = dir.angleTo(want);
+    let turned = 0;
     if (ang > 1e-4) {
-      const axis = new THREE.Vector3().crossVectors(dir, want).normalize();
-      dir.applyAxisAngle(axis, Math.min(ang, maxRate * dt));
+      turned = Math.min(ang, maxRate * dt);
+      dir.applyAxisAngle(_s0.crossVectors(dir, want).normalize(), turned);
     }
+    // Bank into the turn: roll by the lateral acceleration still wanted (the y of dir × want)
+    const lateral = dir.z * want.x - dir.x * want.z;
+    // The pull it's actually holding (g), eased so one frame's twitch isn't a vapour cloud
+    const pull = (turned / Math.max(dt, 1e-4)) * speed / 9.81;
+    this.gLoad += (pull - this.gLoad) * (1 - Math.exp(-dt * 8));
     // Running in from far out they dash, and settle to cruise for the merge
     const fleeing = spec.role === 'jammer' && dist < JAM_FLEE;
     const dash = fleeing ? 1.3 : spec.role !== 'fighter' ? 1 : this.mode === 'extend' ? 1.25 : this.mode === 'attack' && dist > INGRESS_DIST ? Math.min(spec.dash, INGRESS_DASH) : 1;
     const iceThrust = 1 - this.icing * 0.65;
-    const sp = speed + (this.cruise * dash * iceThrust - speed) * (1 - Math.exp(-dt * 0.8));
-    // Bank into the turn: roll by the lateral acceleration
-    const lateral = new THREE.Vector3().crossVectors(dir, want).y;
+    const goal = this.cruise * dash * iceThrust;
+    const sp = speed + (goal - speed) * (1 - Math.exp(-dt * 0.8));
     this.roll += (THREE.MathUtils.clamp(-lateral * 4, -1.3, 1.3) - this.roll) * (1 - Math.exp(-dt * 3));
     if (this.destabilized > 0) this.roll += Math.sin(t * 28 + this.jink) * 4 * dt;
     this.vel.copy(dir).multiplyScalar(sp);
     this.pos.addScaledVector(this.vel, dt);
-    this.orient(dt, dir, this.roll);
-    this.exhaust.material.opacity = (0.75 + 0.25 * Math.sin(t * 50 + this.jink)) * Math.max(0.08, 1 - this.icing * 0.85);
+    this.orient(dir, this.roll);
+    // The flame: longer and brighter on the throttle (accelerating, or dashing), a pilot light when it's coasting
+    const throttle = THREE.MathUtils.clamp(0.55 + (goal - speed) / Math.max(this.cruise * 0.25, 1) + (dash - 1), 0.35, 1.4);
+    this.throttle += (throttle - this.throttle) * (1 - Math.exp(-dt * 4));
+    this.exhaust.material.opacity = (0.6 + 0.25 * this.throttle + 0.15 * Math.sin(t * 50 + this.jink)) * Math.max(0.08, 1 - this.icing * 0.85);
+    this.exhaust.scale.setScalar(spec.flameSize * (0.7 + 0.45 * this.throttle) * (0.94 + 0.06 * Math.sin(t * 37 + this.jink * 3)));
+
+    if (dist < FX_RANGE) this.trailFx(dt, big, particles);
 
     // ── Guns: short bursts when the suit is in the cone and in range ──
     this.gunT -= dt;
@@ -625,10 +683,13 @@ export class Drone implements Hostile {
         // (a bomber's gun is in its tail)
         const muzzle = this.pos.clone().addScaledVector(dir, spec.guns === 'turret' ? -2 * big : 2.4 * big);
         const tgo = dist / 900;
-        const aim = player.pos.clone().addScaledVector(player.vel, tgo).sub(muzzle).normalize();
+        const aim = new THREE.Vector3().copy(player.pos).addScaledVector(player.vel, tgo).sub(muzzle).normalize();
         // Spread: they're drones, not snipers
-        aim.add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spec.guns === 'turret' ? 0.05 : 0.035)).normalize();
-        rounds.push({ p: muzzle, v: aim.multiplyScalar(900).add(this.vel), life: 1.6 });
+        const spread = spec.guns === 'turret' ? 0.05 : 0.035;
+        aim.x += (Math.random() - 0.5) * spread;
+        aim.y += (Math.random() - 0.5) * spread;
+        aim.z += (Math.random() - 0.5) * spread;
+        rounds.push({ p: muzzle, v: aim.normalize().multiplyScalar(900).add(this.vel), life: 1.6 });
         particles.emit('flash', muzzle, undefined, { scale: 0.09 });
       }
     }
@@ -638,7 +699,9 @@ export class Drone implements Hostile {
     if (spec.seekers && this.mode === 'attack' && !this.passive && this.destabilized <= 0 && player.alive && dist > 700 && dist < 2800 && facing > 0.9) {
       this.lockT += dt;
       if (this.lockT > 1.6 && this.missileT <= 0) {
-        missiles.launch({ team: 'enemy', from: this.pos.clone().addScaledVector(dir, -0.5).add(new THREE.Vector3(0, -0.5, 0)), vel: this.vel, target: player });
+        const from = this.pos.clone().addScaledVector(dir, -0.5);
+        from.y -= 0.5;
+        missiles.launch({ team: 'enemy', from, vel: this.vel, target: player });
         events.emit('enemyMissile', { at: this.pos });
         this.missileT = spec.seekers[2] + Math.random() * spec.seekers[3];
         this.lockT = 0;
@@ -649,14 +712,50 @@ export class Drone implements Hostile {
   }
 
   private burstT = 0;
+  private readonly _want = new THREE.Vector3();
+  /** The pull it is holding (g), the throttle it's on (≈0.35–1.4), and the clock on its smoke and vapour. */
+  private gLoad = 0;
+  private throttle = 0.6;
+  private fxT = 0;
+
+  /**
+   * What it leaves in the air: a hurt one trails smoke from the engine (grey
+   * at half its armour, black and on fire below a quarter), and one pulling
+   * hard in damp air draws vapour off its wingtips.
+   */
+  private trailFx(dt: number, big: number, particles: Particles): void {
+    this.fxT += dt;
+    if (this.fxT < 0.03) return;
+    const step = this.fxT;
+    this.fxT = 0;
+    const hurt = 1 - this.hp / this.maxHp;
+    const sx = this.spec.scale[0];
+    const sz = this.spec.scale[2];
+    if (hurt > 0.5) {
+      const tail = _s1.set(0, 0, -2.1 * sz).applyQuaternion(this.q).add(this.pos);
+      const drift = _s2.copy(this.vel).multiplyScalar(-0.04);
+      if (hurt > 0.75) {
+        particles.emit('darkSmoke', tail, drift, { scale: 0.4 * big, life: 0.9 });
+        if (Math.random() < step * 12) particles.emit('fire', tail, drift, { scale: 0.3 * big });
+      } else {
+        particles.emit('smoke', tail, drift, { scale: 0.32 * big, life: 0.8 });
+      }
+    }
+    if (this.gLoad > VAPOR_G && this.pos.y < VAPOR_CEILING) {
+      const k = Math.min(1, (this.gLoad - VAPOR_G) / 3);
+      for (const s of [-1, 1]) {
+        const tip = _s1.set(s * 2.05 * sx, 0.02 * this.spec.scale[1], -0.95 * sz).applyQuaternion(this.q).add(this.pos);
+        particles.emit('vapor', tip, _s2.copy(this.vel).multiplyScalar(0.15), { scale: (0.35 + 0.35 * k) * big });
+      }
+    }
+  }
 
   /**
    * A bomber's run: in on the house at height, a stick of glide bombs let go
-   * short of it, on over the top and out, then round for another. Returns
-   * the way it wants to fly.
+   * short of it, on over the top and out, then round for another. Writes the
+   * way it wants to fly into `want`.
    */
-  private bomb(dt: number, dir: THREE.Vector3, house: HouseTarget, missiles: Missiles, explosions: Explosions, events: EventBus): THREE.Vector3 {
-    const want = new THREE.Vector3();
+  private bomb(dt: number, dir: THREE.Vector3, house: HouseTarget, missiles: Missiles, explosions: Explosions, events: EventBus, want: THREE.Vector3): void {
     this.mark ??= house.marks[Math.floor(Math.random() * house.marks.length)];
     const to = want.copy(this.mark).sub(this.pos);
     const flat = Math.hypot(to.x, to.z);
@@ -670,7 +769,7 @@ export class Drone implements Hostile {
         this.mark = null;
         this.setMode('attack');
       }
-      return want;
+      return;
     }
     this.mode = 'attack';
     to.setY(0).normalize();
@@ -695,14 +794,13 @@ export class Drone implements Hostile {
         this.stickT = BOMB_GAP;
         this.stick--;
         const at = house.marks[Math.floor(Math.random() * house.marks.length)];
-        const from = this.pos.clone().add(new THREE.Vector3(0, -0.8 * this.spec.scale[1], 0));
+        const from = this.pos.clone().setY(this.pos.y - 0.8 * this.spec.scale[1]);
         missiles.launch({ team: 'enemy', from, vel: this.vel, target: null, aimPoint: at, onImpact: (p) => house.struck(p, BOMB_DAMAGE), coast: 0.5, caliber: 0.2, length: 2.6 });
         explosions.muzzle(from, dir, 1.2);
         events.emit('enemyMissile', { at: from });
         if (this.stick === 0) this.setMode('extend');
       }
     }
-    return to;
   }
 
   /** Multiplayer puppet (guest): wear the host's pose over whatever this frame's own update did. */
@@ -714,13 +812,9 @@ export class Drone implements Hostile {
     this.mesh.quaternion.copy(meshQ);
   }
 
-  private orient(dt: number, dir: THREE.Vector3, roll: number): void {
-    void dt;
-    this._m.lookAt(new THREE.Vector3(), dir, new THREE.Vector3(0, 1, 0));
-    this.q.setFromRotationMatrix(this._m);
-    // lookAt points −Z at the target; the model's nose is +Z
-    this.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
-    this.q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), roll));
+  private orient(dir: THREE.Vector3, roll: number): void {
+    this._m.lookAt(ORIGIN, dir, UP);
+    this.q.setFromRotationMatrix(this._m).multiply(NOSE_FLIP).multiply(_rollQ.setFromAxisAngle(FWD, roll));
     this.mesh.position.copy(this.pos);
     this.mesh.quaternion.copy(this.q);
   }

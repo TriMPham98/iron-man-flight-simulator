@@ -581,8 +581,8 @@ export class Frigate {
     const hullHi = new THREE.Group();
     hullHi.add(new THREE.Mesh(g.hull, mats.paint), new THREE.Mesh(g.glass, mats.glass), new THREE.Mesh(g.number, numberMaterial()));
     hullLod.addLevel(hullHi, 0);
-    hullLod.addLevel(new THREE.Mesh(g.hullLo, mats.paint), 450);
-    hullLod.addLevel(new THREE.Mesh(g.hullCoarse, mats.paint), 1800);
+    hullLod.addLevel(new THREE.Mesh(g.hullLo, mats.paint), 450, 0.08);
+    hullLod.addLevel(new THREE.Mesh(g.hullCoarse, mats.paint), 1800, 0.08);
     this.mesh.add(hullLod);
 
     // VLS lids, hinged at their outboard edges
@@ -759,7 +759,7 @@ export class Frigate {
     c.roundAcc += dt * CIWS_RATE;
     while (c.roundAcc >= 1) {
       c.roundAcc--;
-      const d = dir.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(spread * 2)).normalize();
+      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * spread * 2, dir.y + (Math.random() - 0.5) * spread * 2, dir.z + (Math.random() - 0.5) * spread * 2).normalize();
       rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(CIWS_ROUND).add(this.vel), life: 1.9, dmg: CIWS_DAMAGE });
       if (Math.random() < 0.5) particles.emit('flash', muzzle, this.vel, { scale: 0.12 });
     }

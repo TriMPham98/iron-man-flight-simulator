@@ -509,8 +509,8 @@ export class Dreadnought {
     const hullLo = new THREE.Group();
     hullLo.add(new THREE.Mesh(g.hullLo, mats.paint), new THREE.Mesh(g.glowLo, mats.glow));
     hullLod.addLevel(hullHi, 0);
-    hullLod.addLevel(hullLo, 450);
-    hullLod.addLevel(new THREE.Mesh(g.hullCoarse, mats.paint), 1800);
+    hullLod.addLevel(hullLo, 450, 0.08);
+    hullLod.addLevel(new THREE.Mesh(g.hullCoarse, mats.paint), 1800, 0.08);
     this.mesh.add(hullLod);
     const add = (role: Role, at: V3, visual: THREE.Object3D, aim?: V3): BossPart => {
       visual.position.set(at[0], at[1], at[2]);
@@ -690,7 +690,7 @@ export class Dreadnought {
     tu.roundAcc += dt * TURRET_RATE;
     while (tu.roundAcc >= 1) {
       tu.roundAcc--;
-      const d = dir.clone().add(new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(0.02)).normalize();
+      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * 0.02, dir.y + (Math.random() - 0.5) * 0.02, dir.z + (Math.random() - 0.5) * 0.02).normalize();
       rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(TURRET_ROUND).add(this.vel), life: 2, dmg: TURRET_DAMAGE });
       particles.emit('flash', muzzle, this.vel, { scale: 0.16 });
     }

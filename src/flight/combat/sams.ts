@@ -25,7 +25,18 @@ const mats = {
   paint: new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.72 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x0c1014, metalness: 0.9, roughness: 0.15 }),
   lamp: new THREE.MeshStandardMaterial({ color: 0x220000, emissive: new THREE.Color(1, 0.08, 0.02), emissiveIntensity: 5 }),
+  charred: new THREE.MeshStandardMaterial({ color: 0x0e0d0c, metalness: 0.25, roughness: 0.95 }),
 };
+
+/** LOD switch slack (share of the distance), so a level doesn't flicker on the boundary. */
+const LOD_SLACK = 0.08;
+/** Chassis / launcher detail switches (m), and the range the launcher's small parts drop out at. */
+const LOD_LO = 450;
+const LOD_COARSE = 1800;
+/** Exhaust, backblast and damage smoke are only drawn this close to the suit (m). */
+const FX_RANGE = 2400;
+/** How often it re-checks whether it can see the suit over the hills (s). */
+const LOS_PERIOD = 0.2;
 
 const C = {
   olive: 0x4f5240,
@@ -64,6 +75,10 @@ interface SamGeometry {
   pod: THREE.BufferGeometry;
   mast: THREE.BufferGeometry;
   radar: THREE.BufferGeometry;
+  turretLo: THREE.BufferGeometry;
+  podLo: THREE.BufferGeometry;
+  mastLo: THREE.BufferGeometry;
+  radarLo: THREE.BufferGeometry;
 }
 
 let geoCache: SamGeometry | null = null;
@@ -221,7 +236,17 @@ function samGeometry(): SamGeometry {
     box(0.45, WHEEL_R * 2, 6.2, C.rubber, 1.25, WHEEL_R, 0),
   ];
 
+  // The launcher's own lo levels (450 m on): one block for the canisters, a drum for the turntable
+  const turretLo = [paint(new THREE.CylinderGeometry(1.15, 1.15, 0.4, 10).translate(0, 0.05, 0), C.oliveDark), box(0.14, POD_PIVOT.y, 1.4, C.olive, 1.18, POD_PIVOT.y / 2, POD_PIVOT.z), box(0.14, POD_PIVOT.y, 1.4, C.olive, -1.18, POD_PIVOT.y / 2, POD_PIVOT.z)];
+  const podLo = [box(1.96, 1.9, len, C.olive, 0, TUBES_Y, zc), box(1.7, 1.66, 0.05, C.dark, 0, TUBES_Y, TUBES_FRONT + 0.01)];
+  const mastLo = [paint(new THREE.CylinderGeometry(0.14, 0.16, 3.1, 5).translate(0, 1.55, 0), C.olive)];
+  const radarLo = [paint(new THREE.BoxGeometry(2.1, 1.1, 0.16).rotateX(-0.25).translate(0, 0.62, 0.05), C.oliveDark)];
+
   geoCache = {
+    turretLo: merge(turretLo),
+    podLo: merge(podLo),
+    mastLo: merge(mastLo),
+    radarLo: merge(radarLo),
     body: merge(body),
     bodyLo: merge(bodyLo),
     bodyCoarse: merge(bodyCoarse),
@@ -237,6 +262,12 @@ function samGeometry(): SamGeometry {
 }
 
 type Mode = 'ready' | 'stow' | 'drive' | 'deploy';
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _eye = new THREE.Vector3();
+const _up = new THREE.Vector3();
+const _qi = new THREE.Quaternion();
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 let nextId = 1000;
 
@@ -279,6 +310,14 @@ export class SamSite implements Hostile {
   private readonly jacks: THREE.Object3D[] = [];
   private readonly wheels: THREE.Object3D[] = [];
   private readonly lamp: THREE.Mesh;
+  /** Its own lamp material, so one launcher's lock doesn't flash every launcher's lamp. */
+  private readonly lampMat = mats.lamp.clone();
+  /** Whether it could see the suit at the last line-of-sight check, and the time to the next one. */
+  private los = false;
+  private losT = Math.random() * LOS_PERIOD;
+  private fxT = 0;
+  /** Burnt out and left where it died (see {@link wreck}). */
+  wrecked = false;
   private reload = 4 + Math.random() * 4;
   /** Seconds it has held the suit in its radar (the RWR's lock warning). */
   track = 0;
@@ -313,23 +352,31 @@ export class SamSite implements Hostile {
       chassisHi.add(j);
     }
     chassisLod.addLevel(chassisHi, 0);
-    chassisLod.addLevel(new THREE.Mesh(g.bodyLo, mats.paint), 450);
-    chassisLod.addLevel(new THREE.Mesh(g.bodyCoarse, mats.paint), 1800);
+    chassisLod.addLevel(new THREE.Mesh(g.bodyLo, mats.paint), LOD_LO, LOD_SLACK);
+    chassisLod.addLevel(new THREE.Mesh(g.bodyCoarse, mats.paint), LOD_COARSE, LOD_SLACK);
     this.body.add(chassisLod);
+    // The moving parts get lo levels of their own; the small ones drop out far off
+    const levels = (hi: THREE.BufferGeometry, lo: THREE.BufferGeometry, far: THREE.BufferGeometry | null): THREE.LOD => {
+      const l = new THREE.LOD();
+      l.addLevel(new THREE.Mesh(hi, mats.paint), 0);
+      l.addLevel(new THREE.Mesh(lo, mats.paint), LOD_LO, LOD_SLACK);
+      l.addLevel(far ? new THREE.Mesh(far, mats.paint) : new THREE.Object3D(), LOD_COARSE, LOD_SLACK);
+      return l;
+    };
     // The launcher: turntable on the bed, the canisters on an elevating cradle
     this.turret.position.set(0, LIFT + 0.6, -1.6);
-    this.turret.add(new THREE.Mesh(g.turret, mats.paint));
+    this.turret.add(levels(g.turret, g.turretLo, null));
     this.pod.position.copy(POD_PIVOT);
-    this.pod.add(new THREE.Mesh(g.pod, mats.paint));
-    this.lamp = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), mats.lamp);
+    this.pod.add(levels(g.pod, g.podLo, g.podLo));
+    this.lamp = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 6), this.lampMat);
     this.lamp.position.set(0, TUBES_Y + 1.12, TUBES_FRONT - 0.5);
     this.pod.add(this.lamp);
     this.turret.add(this.pod);
     // Search radar on a mast hinged at the back of the cab roof: it folds down flat over the cab
     this.mast.position.set(0, LIFT + 1.95, 2.35);
     this.radar.position.y = 3.1;
-    this.radar.add(new THREE.Mesh(g.radar, mats.paint));
-    this.mast.add(new THREE.Mesh(g.mast, mats.paint), this.radar);
+    this.radar.add(levels(g.radar, g.radarLo, null));
+    this.mast.add(levels(g.mast, g.mastLo, null), this.radar);
     this.body.add(this.turret, this.mast);
     this.mesh.add(this.body);
     this.mesh.traverse((o) => {
@@ -399,13 +446,20 @@ export class SamSite implements Hostile {
     this.vel.copy(this.pos).sub(before).divideScalar(Math.max(dt, 1e-4));
 
     const ready = this.mode === 'ready';
-    const eye = this.pos.clone().add(new THREE.Vector3(0, 3, 0));
-    const sees = (p: THREE.Vector3, range: number) => {
-      const to = this._v.copy(p).sub(eye);
+    // Line of sight over the hills: a march along the heightfield, so it's
+    // checked a few times a second (staggered across the launchers), not every frame
+    const inRange = ready && player.alive && player.pos.distanceToSquared(this.pos) < RANGE * RANGE;
+    this.losT -= dt;
+    if (!inRange) this.los = false;
+    else if (this.losT <= 0) {
+      this.losT += LOS_PERIOD;
+      if (this.losT <= 0) this.losT = LOS_PERIOD;
+      const eye = _eye.copy(this.pos).setY(this.pos.y + 3);
+      const to = this._v.copy(player.pos).sub(eye);
       const d = to.length();
-      return d < range && field.raycast(eye, to.normalize(), d - 5) < 0;
-    };
-    const visible = ready && player.alive && sees(player.pos, RANGE);
+      this.los = field.raycast(eye, to.normalize(), d - 5) < 0;
+    }
+    const visible = inRange && this.los;
     // No suit to shoot at: lay on the house (a spot on it picked per salvo).
     // It knows where the house is, so it needn't see it: the round is lobbed
     // over the hills onto it
@@ -419,8 +473,10 @@ export class SamSite implements Hostile {
     const to = this._v.copy(visible ? player.pos : (this.mark ?? player.pos)).sub(this.pos);
     // Slew the launcher onto the suit or the house (in the truck's own frame)
     if (visible || onHouse) {
-      const local = to.clone().applyQuaternion(this.mesh.quaternion.clone().invert());
+      const local = to.applyQuaternion(_qi.copy(this.mesh.quaternion).invert());
       const yaw = Math.atan2(local.x, local.z);
+      // The search radar stops sweeping and stares at what it's tracking
+      if (visible && this.deployed > 0.95) this.radar.rotation.y += wrap(yaw - this.radar.rotation.y) * Math.min(1, dt * 3);
       const pitch = Math.atan2(local.y, Math.hypot(local.x, local.z));
       this.turret.rotation.y += Math.atan2(Math.sin(yaw - this.turret.rotation.y), Math.cos(yaw - this.turret.rotation.y)) * Math.min(1, dt * 1.6);
       // (lobbed high at the house, so the round clears the hills)
@@ -436,8 +492,10 @@ export class SamSite implements Hostile {
         this.pod.rotation.x = THREE.MathUtils.lerp(0, -0.3, this.deployed);
       }
     }
-    this.radar.rotation.y = this.deployed > 0.95 ? t * 1.8 : this.radar.rotation.y;
-    (this.lamp.material as THREE.MeshStandardMaterial).emissiveIntensity = this.track > 0.5 ? 5 + 4 * Math.sin(t * 18) : 1;
+    // …and sweeps when it isn't (picking up from wherever it was pointed)
+    if (this.deployed > 0.95 && !visible) this.radar.rotation.y += dt * 1.8;
+    this.lampMat.emissiveIntensity = this.track > 0.5 ? 5 + 4 * Math.sin(t * 18) : 1;
+    if (player.pos.distanceToSquared(this.pos) < FX_RANGE * FX_RANGE) this.smoke(dt, particles);
     this.reload -= dt;
     if (ready && this.track > 2.2 && this.reload <= 0 && this.salvo === 0) {
       this.salvo = 2;
@@ -465,9 +523,54 @@ export class SamSite implements Hostile {
           missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(60), target: player, coast: 0.15 });
         }
         explosions.muzzle(from, fwd, 1.6);
+        // Backblast: the motor's exhaust out the back of the tube kicks the dust up behind the truck
+        const rear = this.pod.localToWorld(_eye.set(0, TUBES_Y, TUBES_FRONT - 4.6));
+        particles.burst('smoke', rear, 6, 9, fwd.clone().negate(), 0.8, { scale: 1.1 });
+        rear.y = field.surfaceAt(rear.x, rear.z) + 0.5;
+        particles.burst('dust', rear, 8, 7, UP, 1.4, { scale: 1.3 });
         events.emit('enemyMissile', { at: from, value: 1 });
       }
     }
+  }
+
+  /**
+   * Diesel smoke from the stack when it's working (heavy pulling away, a
+   * wisp on the road), and smoke from the cab once it's badly hurt.
+   */
+  private smoke(dt: number, particles: Particles): void {
+    this.fxT += dt;
+    if (this.fxT < 0.12) return;
+    this.fxT = 0;
+    const driving = this.mode === 'drive';
+    if (driving || this.mode === 'stow' || this.mode === 'deploy') {
+      const stack = this.body.localToWorld(_eye.set(1.05, LIFT + 2.25, 2.18));
+      const heavy = driving && this.modeT < 3;
+      particles.emit(heavy ? 'darkSmoke' : 'smoke', stack, _up.set(0, 1.5, 0), { scale: heavy ? 0.55 : 0.3, life: heavy ? 1.6 : 1 });
+    }
+    if (this.hp < this.maxHp * 0.5) {
+      const cab = this.body.localToWorld(_eye.set((Math.random() - 0.5) * 1.6, LIFT + 1.4, 3.2));
+      particles.emit('darkSmoke', cab, _up.set(0, 2, 0), { scale: 0.6, life: 1.4 });
+      if (this.hp < this.maxHp * 0.25 && Math.random() < 0.4) particles.emit('fire', cab, _up.set(0, 1, 0), { scale: 0.45 });
+    }
+  }
+
+  /**
+   * Killed: it stays where it died, burnt out — paint scorched black, the
+   * launcher slumped on its cradle, the mast fallen — while it smoulders.
+   */
+  wreck(): void {
+    if (this.wrecked) return;
+    this.wrecked = true;
+    this.mesh.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m !== this.lamp) m.material = mats.charred;
+    });
+    this.lamp.visible = false;
+    this.pod.rotation.x = 0.12;
+    this.turret.rotation.y += 0.35;
+    this.mast.rotation.x = 1.1;
+    this.body.position.y = -0.18;
+    this.body.rotation.z = 0.04;
   }
 
   /** A new hilltop 400–1000 m off, still on the ring round the house: the highest of a handful of drivable spots. */
@@ -542,7 +645,7 @@ export class SamSite implements Hostile {
     while (this.dustT > 4) {
       this.dustT -= 4;
       const at = this._v.set(-Math.sin(this.heading) * 3.5, 0.4, -Math.cos(this.heading) * 3.5).add(this.ground);
-      particles.emit('dust', at, new THREE.Vector3(0, 1, 0), { scale: 0.7 });
+      particles.emit('dust', at, UP, { scale: 0.7 });
     }
     return false;
   }
@@ -561,13 +664,13 @@ export class SamSite implements Hostile {
       const br = at(-3, 1.2);
       this.ground.y = (fl + fr + bl + br) / 4;
       const fwd = this._v.set(s, ((fl + fr) - (bl + br)) / 2 / 6, c).normalize();
-      const right = new THREE.Vector3(c, ((fr + br) - (fl + bl)) / 2 / 2.4, -s).normalize();
-      const up = new THREE.Vector3().crossVectors(fwd, right).normalize();
+      const right = _eye.set(c, ((fr + br) - (fl + bl)) / 2 / 2.4, -s).normalize();
+      const up = _up.crossVectors(fwd, right).normalize();
       right.crossVectors(up, fwd);
       this._m.makeBasis(right, up, fwd);
       this.mesh.quaternion.setFromRotationMatrix(this._m);
     } else {
-      this.mesh.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), this.heading);
+      this.mesh.quaternion.setFromAxisAngle(UP, this.heading);
     }
     this.mesh.position.copy(this.ground);
     // Set up, the jacks take the weight and lift it a touch off its tyres
@@ -575,7 +678,7 @@ export class SamSite implements Hostile {
     for (const j of this.jacks) j.rotation.x = (1 - d) * (j.position.z > 0 ? -1.4 : 1.4);
     this.mast.rotation.x = (1 - d) * 1.5;
     for (const w of this.wheels) w.rotation.x = this.rolled / WHEEL_R;
-    this.pos.copy(this.ground).add(new THREE.Vector3(0, 2.2, 0).applyQuaternion(this.mesh.quaternion));
+    this.pos.copy(this.ground).add(_up.set(0, 2.2, 0).applyQuaternion(this.mesh.quaternion));
   }
 
   /** Multiplayer puppet (guest): wear the host's pose over whatever this frame's own update did. */
