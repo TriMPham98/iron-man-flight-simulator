@@ -107,8 +107,6 @@ export class RivalDuelMission implements MissionInstance {
           : iced
             ? 'RIVAL ICED OUT — PRESS THE ATTACK (2× DAMAGE)!'
             : 'ENGAGE OR LURE ABOVE 8,800 M TO FREEZE ITS ALLOY',
-      progressText: r && r.alive ? `RIVAL ARMOUR ${Math.ceil(hp01 * 100)}%` : undefined,
-      progress01: 1 - hp01,
       timerSec: null,
       warning: chargingBeam ? 'RIVAL UNIBEAM CHARGING — EVADE!' : null,
       badge:
@@ -120,7 +118,7 @@ export class RivalDuelMission implements MissionInstance {
       meter:
         this.outcome === 'active' && r
           ? {
-              label: r.label ?? 'RIVAL ACE',
+              label: `${r.label ?? 'RIVAL ACE'} · ARMOUR`,
               value: hp01,
               tone: hp01 < 0.3 ? 'amber' : 'red',
               detail: `${Math.ceil(hp01 * 100)}%`,
@@ -135,7 +133,7 @@ export class RivalDuelMission implements MissionInstance {
                 pos: r.pos.clone(),
                 color: 'red',
                 pulse: true,
-                detail: `${Math.ceil(hp01 * 100)}% HP`,
+                detail: `${Math.ceil(hp01 * 100)}% ARMOUR`,
               },
             ]
           : [],
