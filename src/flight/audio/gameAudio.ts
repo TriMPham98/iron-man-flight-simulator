@@ -81,6 +81,8 @@ export class GameAudio {
   private echo!: GainNode;
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly pending = new Map<string, Promise<ArrayBuffer>>();
+  private readonly decoding = new Map<string, Promise<void>>();
+  private readonly priorityUrls = new Set<string>();
   private readonly listenerPos = new THREE.Vector3();
   private readonly listenerVel = new THREE.Vector3();
   private readonly lastEar = new THREE.Vector3();
@@ -103,9 +105,40 @@ export class GameAudio {
     // Any gesture wakes a context the browser suspended (autoplay policy,
     // a context first made outside a gesture, an interrupted session)
     const wake = () => {
-      if (this.ctx instanceof AudioContext && !this.paused && this.ctx.state !== 'running') void this.ctx.resume();
+      if (this.ctx instanceof AudioContext && !this.paused && this.ctx.state !== 'running') {
+        void this.ctx.resume().catch(() => {});
+      }
     };
-    for (const ev of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(ev, wake, true);
+    if (typeof window !== 'undefined') {
+      for (const ev of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(ev, wake, true);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') wake();
+      });
+    }
+  }
+
+  /** Play a 1-sample silent buffer + resume to lock in user-gesture unlock on Safari/Chrome. */
+  private kickContext(ctx: BaseAudioContext): void {
+    if (!(ctx instanceof AudioContext)) return;
+    if (!this.paused && ctx.state !== 'running') {
+      void ctx.resume().catch(() => {});
+    }
+    try {
+      const buf = ctx.createBuffer(1, 1, ctx.sampleRate || 48000);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch {
+      /* ignore if context doesn't allow yet */
+    }
+  }
+
+  /** Mark URLs to fetch and decode first so flight loops come up without waiting on every combat SFX. */
+  prioritize(urls: readonly string[]): void {
+    for (const u of urls) this.priorityUrls.add(u);
   }
 
   setVolume(v: number): void {
@@ -128,9 +161,19 @@ export class GameAudio {
   }
 
 
-  /** Fetch every file up front (decode waits for the context). */
+  /** Fetch every file up front (priority loops first; decode begins automatically if context is live). */
   preload(urls: string[]): Promise<void> {
-    return Promise.all(urls.map((u) => this.fetchFile(u))).then(() => undefined);
+    const ordered = [
+      ...urls.filter((u) => this.priorityUrls.has(u)),
+      ...urls.filter((u) => !this.priorityUrls.has(u)),
+    ];
+    return Promise.all(
+      ordered.map((u) =>
+        this.fetchFile(u).then(() => {
+          if (this.ctx) void this.decodeUrl(u, this.ctx);
+        }),
+      ),
+    ).then(() => undefined);
   }
 
   private fetchFile(url: string): Promise<ArrayBuffer> {
@@ -145,9 +188,31 @@ export class GameAudio {
     return p;
   }
 
-  /** Create the context inside a user gesture, then decode everything. */
+  private decodeUrl(url: string, ctx: BaseAudioContext): Promise<void> {
+    if (this.buffers.has(url)) return Promise.resolve();
+    let p = this.decoding.get(url);
+    if (!p) {
+      p = (async () => {
+        try {
+          const data = await this.fetchFile(url);
+          const decoded = await ctx.decodeAudioData(data.slice(0));
+          this.buffers.set(url, decoded);
+        } catch (e) {
+          console.warn('audio', url, e);
+        } finally {
+          this.decoding.delete(url);
+        }
+      })();
+      this.decoding.set(url, p);
+    }
+    return p;
+  }
+
+  /** Create / resume the context inside a user gesture, then progressively decode buffers. */
   unlock(): Promise<void> {
-    if (this.ctx instanceof AudioContext && !this.paused && this.ctx.state !== 'running') void this.ctx.resume();
+    if (this.ctx instanceof AudioContext && !this.paused && this.ctx.state !== 'running') {
+      void this.ctx.resume().catch(() => {});
+    }
     this.unlocking ??= this.create();
     return this.unlocking;
   }
@@ -155,9 +220,9 @@ export class GameAudio {
   /** Pause stops every sound where it is; resuming picks them up again. */
   setPaused(paused: boolean): void {
     this.paused = paused;
-    if (!this.ctx) return;
-    if (paused) void this.ctx.suspend();
-    else void this.ctx.resume();
+    if (!(this.ctx instanceof AudioContext)) return;
+    if (paused) void this.ctx.suspend().catch(() => {});
+    else void this.ctx.resume().catch(() => {});
   }
 
   private async create(): Promise<void> {
@@ -199,22 +264,52 @@ export class GameAudio {
       gn.gain.value = g;
       this.echo.connect(d).connect(lp).connect(gn).connect(this.master);
     }
-    await Promise.all(
-      [...this.pending.keys()].map(async (url) => {
-        try {
-          const data = await this.fetchFile(url);
-          this.buffers.set(url, await ctx.decodeAudioData(data.slice(0)));
-        } catch (e) {
-          console.warn('audio', url, e);
-        }
-      }),
-    );
-    this.decoded = true;
+
+    // Resume immediately inside the gesture turn so live contexts never stay suspended
+    this.kickContext(ctx);
+
+    const allUrls = [...new Set([...this.priorityUrls, ...this.pending.keys()])];
+    const isOffline = !(ctx instanceof AudioContext);
+    const coreUrls = allUrls.filter((u) => this.priorityUrls.has(u));
+    const restUrls = allUrls.filter((u) => !this.priorityUrls.has(u));
+
+    // Offline capture renders frame-by-frame and needs every buffer decoded upfront.
+    // Live play decodes priority flight loops first (~30 ms) so sound comes up
+    // immediately during handoff/engage while combat SFX finish in the background.
+    if (isOffline || coreUrls.length === 0) {
+      await Promise.all(allUrls.map((url) => this.decodeUrl(url, ctx)));
+      this.decoded = true;
+    } else {
+      await Promise.all(coreUrls.map((url) => this.decodeUrl(url, ctx)));
+      void Promise.all(restUrls.map((url) => this.decodeUrl(url, ctx))).then(() => {
+        this.decoded = true;
+      });
+    }
   }
 
-  /** Every file decoded: loops started before this would come up silent. */
+  /** Whether the audio graph is live (buffers decode progressively). */
   get ready(): boolean {
+    return !!this.ctx;
+  }
+
+  /** Whether every preloaded buffer has finished decoding. */
+  get fullyDecoded(): boolean {
     return !!this.ctx && this.decoded;
+  }
+
+  /** Whether a specific sound file is decoded and immediately playable. */
+  hasBuffer(url: string): boolean {
+    return this.buffers.has(url);
+  }
+
+  /** Whether core flight loops are decoded and ready for a seamless handoff. */
+  hasCoreBuffers(): boolean {
+    if (!this.ctx) return false;
+    if (this.priorityUrls.size === 0) return this.buffers.size > 0;
+    for (const u of this.priorityUrls) {
+      if (this.buffers.has(u)) return true;
+    }
+    return false;
   }
 
   /** Camera = ears. */

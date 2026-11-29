@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Suit } from '../suit/Suit';
 import { createAdaptiveResolution, type ResolutionRenderer } from '../scene/adaptiveResolution';
 import { deviceProfile } from '../scene/deviceProfile';
+import { safeCompileAsync } from '../scene/warmUp';
 import { GameAudio } from './audio/gameAudio';
 import { SFX, Soundscape } from './audio/soundscape';
 import { CONTEXT_ATTRIBUTES, canReverseDepth, useReversedDepth } from './render/depth';
@@ -59,7 +60,7 @@ export interface FlightAppOptions {
 /** Main-thread cost of each build step (ms), for the boot log and the handoff stats. */
 export type BuildTimings = Record<string, number>;
 
-const yieldFrame = () => new Promise<void>((r) => setTimeout(r, 16));
+const yieldFrame = () => new Promise<void>((r) => setTimeout(r, 0));
 
 export class FlightApp {
   readonly renderer: THREE.WebGLRenderer;
@@ -154,6 +155,7 @@ export class FlightApp {
     this.opts = opts;
     this.screens = opts.screens;
     const { canvas } = opts;
+    this.audio.prioritize(Soundscape.coreFiles());
     this.audioReady = this.audio.preload(Soundscape.files()).catch((e) => console.warn(e));
     // 0.1 m to 150 km without the near ground and the far ridges fighting:
     // reversed-Z where the GPU can, log depth where it can't (render/depth.ts)
@@ -360,7 +362,8 @@ export class FlightApp {
    * unseen, so the frame the handoff (or title) first shows is a steady one.
    * Parallel compile (KHR_parallel_shader_compile) keeps the main thread free.
    */
-  async warm(frames = 3): Promise<void> {
+  async warm(frames = 1): Promise<void> {
+    const progress = this.opts.progress ?? (() => {});
     const revealAll = (setCull: boolean) => {
       const vis: Array<[THREE.Object3D, boolean, boolean]> = [];
       const lods: Array<[THREE.LOD, boolean]> = [];
@@ -397,14 +400,14 @@ export class FlightApp {
       const prev = r.getRenderTarget();
       r.setRenderTarget((this.post as unknown as { rt: THREE.WebGLRenderTarget }).rt ?? null);
       try {
-        await r.compileAsync(this.scene, this.camera);
+        await safeCompileAsync(r, this.scene, this.camera, 2000);
       } finally {
         r.setRenderTarget(prev);
         restore();
       }
     });
-    // Upload every texture a few at a time (the first frame would otherwise
-    // do them all at once)
+    progress(0.8);
+    // Upload every texture in batches (larger batches standalone, smaller while embedded)
     const textures = new Set<THREE.Texture>();
     this.scene.traverse((o) => {
       const mats = (o as THREE.Mesh).material;
@@ -415,11 +418,19 @@ export class FlightApp {
       }
     });
     const list = [...textures].filter((t) => !(t as THREE.Texture & { isRenderTargetTexture?: boolean }).isRenderTargetTexture);
-    for (let i = 0; i < list.length; i += 4) {
-      await this.step(`tex${i / 4}`, () => {
-        for (const t of list.slice(i, i + 4)) this.renderer.initTexture(t);
+    const batch = this.opts.embedded ? 4 : 16;
+    for (let i = 0; i < list.length; i += batch) {
+      await this.step(`tex${i / batch}`, () => {
+        for (const t of list.slice(i, i + batch)) {
+          try {
+            this.renderer.initTexture(t);
+          } catch {
+            /* ignore texture upload hiccup */
+          }
+        }
       });
     }
+    progress(0.86);
     // One unseen draw of everything, hidden things and all LOD levels included
     // and nothing culled: the GPU builds its pipeline state for each draw on
     // first use (ANGLE/Metal), which would otherwise land on the frame the
@@ -436,6 +447,7 @@ export class FlightApp {
         restore();
       }
     });
+    progress(0.91);
     // First sim tick builds its lazy state (pools, probes)
     await this.step('sim', () => {
       this.game.update(1 / 60);
@@ -445,30 +457,31 @@ export class FlightApp {
       await this.step(`settle${i}`, () => this.frame(1 / 60));
       console.info(`[flight] settle frame ${i}: ${this.timings[`settle${i}`]} ms`);
     }
+    progress(0.95);
     if (!this.opts.pixelRatio) await this.step('gauge', () => this.gaugeResolution());
+    progress(0.99);
   }
 
   /**
    * Starts at the pixel ratio this GPU can hold, measured rather than found
-   * by dropping frames: the first seconds are the handoff's lift-off shot,
-   * which holds its resolution (a resize mid-shot is a stall), so whatever
-   * ratio it starts at is the one it is seen at. Two timed full frames (each
-   * waited out with a one-pixel read) fit cost = fixed + per-pixel × ratio².
+   * by dropping frames: bounded sample count and time cap so a slow driver
+   * readback never stalls the boot screen.
    */
   private gaugeResolution(): void {
     const r = this.resolution;
     const gl = this.renderer.getContext();
     const px = new Uint8Array(4);
-    const time = (dpr: number) => {
+    const started = performance.now();
+    const time = (dpr: number, samples: number) => {
       r.setPixelRatio(dpr);
       this.post.resize();
       let best = Infinity;
-      // The first draw at a size pays for its targets: best of three
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < samples; i++) {
         const t0 = performance.now();
         this.post.render(0, this.lens);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
         best = Math.min(best, performance.now() - t0);
+        if (performance.now() - started > 160) break;
       }
       return best;
     };
@@ -476,12 +489,12 @@ export class FlightApp {
     const BUDGET = 11;
     const MIN = 0.7;
     const hi = this.adaptive.maxPixelRatio;
-    const tHi = time(hi);
+    const tHi = time(hi, 2);
     let pick = hi;
     let log = `${hi.toFixed(2)}: ${tHi.toFixed(1)} ms`;
-    if (tHi > BUDGET && hi > MIN) {
+    if (tHi > BUDGET && hi > MIN && performance.now() - started < 160) {
       const lo = Math.max(MIN, hi * 0.6);
-      const tLo = time(lo);
+      const tLo = time(lo, 1);
       log += `, ${lo.toFixed(2)}: ${tLo.toFixed(1)} ms`;
       const perPx = (tHi - tLo) / (hi * hi - lo * lo);
       const fixed = tHi - perPx * hi * hi;
@@ -918,13 +931,21 @@ export class FlightApp {
 
   /** Pilot takes the stick: pointer lock, sound, the shoulder view. */
   engage(line = 'All systems online. Good evening, sir. The coast is yours.'): void {
-    void this.audio.unlock().then(() => this.sounds.start());
+    this.audio.setPaused(false);
+    const unlocked = this.audio.unlock().then(() => {
+      this.sounds.start();
+    });
+    this.sounds.start();
     this.attachInput().requestLock();
     this.engaged = true;
     this.handoffPilot = null;
     this.cameraOverride = null;
     this.game.rig.mode = DEFAULT_CAMERA;
-    if (line) this.game.events.emit('jarvis', { text: line });
+    if (line) {
+      const hadBlip = this.audio.hasBuffer(SFX.jarvisBlip);
+      this.game.events.emit('jarvis', { text: line });
+      if (!hadBlip) void unlocked.then(() => this.cue('jarvisBlip', 0.22));
+    }
   }
 
   /** Click-to-relock and Esc-to-pause, once the pilot is flying. */

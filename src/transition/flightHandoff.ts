@@ -141,10 +141,13 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
   let urgent = false;
   const buildLog: Record<string, number> = {};
 
-  /** Idle time for every step; quiet windows for the long ones. */
+  /** Idle time for every step; quiet windows for the long ones; 0ms macrotask yield when urgent. */
   const pace = async (step: string) => {
     for (;;) {
-      if (urgent) return;
+      if (urgent) {
+        await sleep(0);
+        return;
+      }
       await idle();
       // Before the workshop is attached its loader is still up: quiet
       if (urgent || !HEAVY.has(step) || !ws || ws.isQuiet()) return;
@@ -167,8 +170,17 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
         embedded: true,
         maxPixelRatio: Math.min(1.5, device.maxPixelRatio),
       });
+      // If the user already clicked FLY while the sim was still loading, hand
+      // over the gesture-unlocked AudioContext right away so core flight audio
+      // decodes in parallel with world build / shader warm-up.
+      if (gestureCtx) {
+        const ctx = gestureCtx;
+        gestureCtx = null;
+        a.audio.makeContext = () => ctx;
+        void a.audio.unlock();
+      }
       await a.build();
-      await a.warm(2);
+      await a.warm(1);
       Object.assign(buildLog, a.timings, { total: Math.round(performance.now() - t0) });
       console.info('[handoff] flight ready', JSON.stringify(buildLog));
       (window as unknown as { __flight: unknown }).__flight = a.hooks();
@@ -401,7 +413,9 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       gestureCtx = null;
       fa.audio.makeContext = () => ctx;
     }
+    fa.audio.setPaused(false);
     void fa.audio.unlock().then(() => fa.sounds.start());
+    fa.sounds.start();
     fa.holdResolution = true;
     fa.cameraOverride = plan ? launchCamera(fa) : flightCamera(fa);
     fa.handoffPilot = plan ? launchPilot(fa) : flightPilot(fa);
@@ -413,6 +427,10 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
   const finishCard = (fa: FlightApp) => {
     carded = true;
     stats.mark('handover');
+    fa.volumeScale = 1;
+    fa.applyVolume();
+    fa.audio.setPaused(false);
+    void fa.audio.unlock().then(() => fa.sounds.start());
     const screens = fa.screens;
     fa.holdResolution = false;
     fa.bindPointerLock();
@@ -469,7 +487,10 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       cam.updateProjectionMatrix();
       cam.up.copy(UP);
       cam.lookAt(lensOut.look);
-      w.setVolume(1 - sine((t - p.swap + 0.5) / 1.3));
+      // Keep workshop audio live while holding for flight build; only fade out
+      // once the flight layer is actually starting its crossfade in.
+      const wsFade = swapped ? sine((t - p.swap + 0.5) / 1.3) : held ? 0 : flightStarted ? sine((t - p.swap + 0.5) / 1.3) : 0;
+      w.setVolume(1 - wsFade);
     }
     if (t >= 0.3) overlay.classList.add('is-hud');
     if (t >= p.swap - L.flareLead) {
@@ -488,7 +509,7 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
     }
     if (!swapped || !app) return;
     const ft = t - p.swap;
-    app.volumeScale = sine((ft + 0.3) / 2.2);
+    app.volumeScale = sine((ft + 0.3) / 1.8);
     app.applyVolume();
     if (ft >= L.flareOff) overlay.classList.add('is-open');
     if (ft >= L.hudOff) {
@@ -502,7 +523,8 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       said = true;
       app.game.events.emit('jarvis', { text: 'Flight systems online. Good evening, sir.' });
     }
-    if (!retired && ft >= L.fade * 0.6) {
+    // Only silence & retire the workshop once flight audio has core buffers live (or after a 1.6s grace)
+    if (!retired && ft >= L.fade * 0.6 && (app.audio.hasCoreBuffers() || ft >= 1.6)) {
       retired = true;
       stats.mark('retire');
       w.setVolume(0);
@@ -559,7 +581,7 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
     // Workshop beats
     if (!swapped || t < B.swap + B.fade) {
       if (!retired) workshopPose(t, w.camera);
-      w.setVolume(1 - sine(t / 2.6));
+      w.setVolume(held ? 1 : 1 - sine(t / 2.6));
     }
     if (t >= B.hud) overlay.classList.add('is-hud');
     if (t >= B.flare && !rm) {
@@ -594,8 +616,8 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
         app.game.events.emit('jarvis', { text: 'Flight systems online. Good evening, sir.' });
       }
       // The workshop stops drawing as soon as it can't be seen (the flight
-      // layer ~80% in, under the flare): only ~0.75 s of both renderers
-      if (!retired && ft >= B.fade * 0.6) {
+      // layer ~80% in, under the flare) and flight audio core buffers are live
+      if (!retired && ft >= B.fade * 0.6 && (app.audio.hasCoreBuffers() || ft >= 1.6)) {
         retired = true;
         stats.mark('retire');
         w.setVolume(0);
@@ -662,16 +684,26 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
     stats.start();
     stats.mark('cue');
     // Inside the click: unlock the flight mix now, or (sim still building)
-    // make its context now and hand it over at the swap
-    if (app) void app.audio.unlock();
-    else {
+    // make + prime its context now and hand it over as soon as FlightApp constructs
+    if (app) {
+      app.audio.setPaused(false);
+      void app.audio.unlock();
+    } else {
       try {
         gestureCtx = new AudioContext({ latencyHint: 'interactive' });
-        void gestureCtx.resume();
+        void gestureCtx.resume().catch(() => {});
+        // 1-sample silent play locks in user-gesture unlock across the launch
+        const silent = gestureCtx.createBuffer(1, 1, gestureCtx.sampleRate || 48000);
+        const src = gestureCtx.createBufferSource();
+        src.buffer = silent;
+        src.connect(gestureCtx.destination);
+        src.start(0);
       } catch {
         /* no Web Audio: the sim's own unlock tries again */
       }
     }
+    // User explicitly requested flight: don't stall preload waiting on idle quiet windows
+    urgent = true;
     void preload().catch(() => {
       location.href = '/flight.html';
     });

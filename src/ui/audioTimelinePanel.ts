@@ -1461,19 +1461,21 @@ export function createAudioTimelinePanel(): AudioTimelinePanel {
   };
 
   /**
-   * Voices that outlive timeline transport (INITIATE one-shots).
-   * engine.stop() would cut them the moment assembly boots.
+   * Voices that outlive timeline transport (INITIATE one-shots and flight-handoff
+   * launch cues). `seekCycle()` calls `onTransportStop()` during a cut-to-hover
+   * launch, so handoff/launch voices must survive it instead of being cut off.
    */
-  const transportKeepVoices = [JARVIS_STARTUP_VOICE_ID] as const;
+  const transportKeepVoices = [JARVIS_STARTUP_VOICE_ID, 'handoff-hud'] as const;
+  const keepVoice = (id: string) => id.startsWith('launch-');
 
   const onTransportStop = () => {
     cancelSchedule();
-    engine.stopAllExcept(transportKeepVoices);
+    engine.stopAllExcept(transportKeepVoices, keepVoice);
   };
 
   const onTransportPlay = (sec: number) => {
     killScheduled();
-    engine.stopAllExcept(transportKeepVoices);
+    engine.stopAllExcept(transportKeepVoices, keepVoice);
     // `sec` is the seed/cascade clock. May be negative during a hangar hold
     // so clip delays stay authored against original plate times.
     // Keep this set even when muted — otherwise unmute cannot resume mid-run

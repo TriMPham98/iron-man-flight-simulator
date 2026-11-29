@@ -3,6 +3,46 @@ import * as THREE from 'three';
 const TEXTURE_SLOTS = ['map', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'aoMap'] as const;
 
 /**
+ * Compile scene shaders without risking an indefinite hang: Three's
+ * `compileAsync` polls `KHR_parallel_shader_compile` via `setTimeout` and can
+ * stall permanently if a material has no currentProgram, the tab is backgrounded,
+ * or two WebGL contexts contend on the GPU driver. Races against a hard timeout
+ * and falls back cleanly.
+ */
+export async function safeCompileAsync(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  timeoutMs = 2000,
+): Promise<void> {
+  if (typeof document !== 'undefined' && document.hidden) {
+    try {
+      renderer.compile(scene, camera);
+    } catch {
+      /* first draw will compile remaining programs */
+    }
+    return;
+  }
+  let timer = 0;
+  try {
+    await Promise.race([
+      Promise.resolve().then(() => renderer.compileAsync(scene, camera)),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    try {
+      renderer.compile(scene, camera);
+    } catch {
+      /* first draw will compile remaining programs */
+    }
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
+
+/**
  * Finish all GPU work before the first visible frame: every material's
  * program is compiled (including ones only used later — fitting hologram,
  * flight-check flaps, weapons, diagnostic wireframe) and every texture is
@@ -38,7 +78,11 @@ export async function warmUp(
         const t = rec[slot] as THREE.Texture | null | undefined;
         if (t && t.isTexture && !seen.has(t)) {
           seen.add(t);
-          renderer.initTexture(t);
+          try {
+            renderer.initTexture(t);
+          } catch {
+            /* ignore texture upload hiccup */
+          }
         }
       }
       const uniforms = (m as THREE.ShaderMaterial).uniforms;
@@ -47,17 +91,20 @@ export async function warmUp(
           const t = u?.value as THREE.Texture | undefined;
           if (t && t.isTexture && !seen.has(t)) {
             seen.add(t);
-            renderer.initTexture(t);
+            try {
+              renderer.initTexture(t);
+            } catch {
+              /* ignore texture upload hiccup */
+            }
           }
         }
       }
     }
   });
   try {
-    await renderer.compileAsync(scene, camera);
-  } catch {
-    renderer.compile(scene, camera);
+    await safeCompileAsync(renderer, scene, camera);
+    renderFrame?.();
+  } finally {
+    for (const o of hidden) o.visible = false;
   }
-  renderFrame?.();
-  for (const o of hidden) o.visible = false;
 }

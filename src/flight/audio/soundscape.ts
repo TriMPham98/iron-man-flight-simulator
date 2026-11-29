@@ -280,6 +280,22 @@ export class Soundscape {
     this.audio = remote ? outsideOnly(audio) : audio;
   }
 
+  static coreFiles(): string[] {
+    return [
+      SFX.thrusterBurn,
+      SFX.thrusterIgnite,
+      SFX.wind,
+      SFX.sea,
+      SFX.surf,
+      SFX.trees,
+      SFX.spray,
+      SFX.jetLoop,
+      SFX.buffet,
+      SFX.jarvisBlip,
+      SFX.steamRelease,
+    ];
+  }
+
   static files(): string[] {
     return [...Object.values(SFX), ...BULLET_HITS, ...BULLET_CRACKS];
   }
@@ -322,33 +338,53 @@ export class Soundscape {
     this.spray?.set(0, 1);
   }
 
-  /** Start the loops (after unlock). */
+  /**
+   * Start / progressively attach loops as their buffers decode (safe to call
+   * repeatedly until every loop is live, so audio starts immediately without
+   * waiting on all ~75 combat files to decode).
+   */
   start(): void {
     if (this.started || !this.audio.ready) return;
-    this.started = true;
     const A = this.audio;
-    // The steady middle of the burn, looped
-    this.thrust = A.loop(SFX.thrusterBurn, { start: 0.9, end: 4.4 });
-    this.boost = A.loop(SFX.thrusterBurn, { start: 1.4, end: 3.9 });
-    this.wind = A.loop(SFX.wind);
     // Everything the suit itself makes splits two ways: the pilot's mix
     // and the air path to an outside camera (crossfaded by view)
-    this.onboard = A.bus();
-    this.air = A.emitter(22);
+    this.onboard ??= A.bus();
+    this.air ??= A.emitter(22);
     const out = this.onboard && this.air ? [this.onboard, this.air.input] : undefined;
-    this.thrust = A.loop(SFX.thrusterBurn, { start: 0.9, end: 4.4, out });
-    this.boost = A.loop(SFX.thrusterBurn, { start: 1.4, end: 3.9, out });
-    this.wind = A.loop(SFX.wind);
-    this.beam = A.loop(SFX.thrusterBurn, { start: 1.0, end: 3.0, out });
-    this.buffet = A.loop(SFX.buffet, { out });
-    this.roar = A.loop(SFX.jetLoop, { out: this.air ? [this.air.input] : undefined });
-    this.spray = A.loop(SFX.spray, { out });
-    if (this.remote) return;
-    this.sea = A.loop(SFX.sea);
-    this.surf = A.loop(SFX.surf);
-    this.trees = A.loop(SFX.trees);
-    this.growl = A.loop(SFX.seekerGrowl, { ui: true });
-    this.lockTone = A.loop(SFX.lockTone, { ui: true });
+    this.thrust ??= A.loop(SFX.thrusterBurn, { start: 0.9, end: 4.4, out });
+    this.boost ??= A.loop(SFX.thrusterBurn, { start: 1.4, end: 3.9, out });
+    this.wind ??= A.loop(SFX.wind);
+    this.beam ??= A.loop(SFX.thrusterBurn, { start: 1.0, end: 3.0, out });
+    this.buffet ??= A.loop(SFX.buffet, { out });
+    this.roar ??= A.loop(SFX.jetLoop, { out: this.air ? [this.air.input] : undefined });
+    this.spray ??= A.loop(SFX.spray, { out });
+    if (this.remote) {
+      if (this.thrust && this.boost && this.wind && this.beam && this.buffet && this.roar && this.spray) {
+        this.started = true;
+      }
+      return;
+    }
+    this.sea ??= A.loop(SFX.sea);
+    this.surf ??= A.loop(SFX.surf);
+    this.trees ??= A.loop(SFX.trees);
+    this.growl ??= A.loop(SFX.seekerGrowl, { ui: true });
+    this.lockTone ??= A.loop(SFX.lockTone, { ui: true });
+    if (
+      this.thrust &&
+      this.boost &&
+      this.wind &&
+      this.beam &&
+      this.buffet &&
+      this.roar &&
+      this.spray &&
+      this.sea &&
+      this.surf &&
+      this.trees &&
+      this.growl &&
+      this.lockTone
+    ) {
+      this.started = true;
+    }
   }
 
   /** Watching from a camera off the suit (flyby, planted, title). */

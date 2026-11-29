@@ -79,8 +79,8 @@ function prepareGlowMaterials(root: THREE.Object3D): GlowMaterial[] {
 
       // Cold sockets until each system ignites (emissive islands only —
       // do not crush general albedo / ambient response)
-      darkenAlbedoGlowRegions(m);
-      packSystemsEmissiveMap(root, m);
+      const emData = darkenAlbedoGlowRegions(m);
+      packSystemsEmissiveMap(root, m, emData);
       attachSystemsShader(m);
 
       glow.push({ material: m, baseIntensity: base });
@@ -249,105 +249,197 @@ function skinnedMesh(
 }
 
 /**
- * Hand the main thread back for a frame between the heavy build steps so
- * the loader keeps painting (a timeout, not rAF: rAF never fires in a
- * background tab and would stall the boot there).
+ * Hand the main thread back briefly between heavy build steps so the loader
+ * keeps painting (a 0ms timeout, not rAF: rAF stalls in background tabs, and
+ * 16ms sleeps add unnecessary latency across steps).
  */
-const yieldToPaint = () => new Promise<void>((resolve) => setTimeout(resolve, 16));
+const yieldToPaint = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** Share of the load ratio spent downloading (the rest is the build). */
 const DOWNLOAD_SHARE = 0.7;
 
+const MAT_TEXTURE_SLOTS = [
+  'map',
+  'emissiveMap',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'aoMap',
+  'alphaMap',
+  'bumpMap',
+  'displacementMap',
+] as const;
+
+interface CachedSuitTemplate {
+  cut: PieceBuffers[];
+  baseMaterial: THREE.Material;
+  baseGlowIntensity: number | null;
+}
+
+let cachedTemplatePromise: Promise<CachedSuitTemplate> | null = null;
+const templateProgressListeners = new Set<(ratio: number) => void>();
+let lastTemplateRatio = 0;
+
+function emitTemplateProgress(ratio: number): void {
+  lastTemplateRatio = Math.max(lastTemplateRatio, ratio);
+  for (const fn of templateProgressListeners) fn(lastTemplateRatio);
+}
+
+/**
+ * Clone a material with fresh Texture + Source wrappers pointing at the same
+ * CPU image/canvas backing stores, so two WebGLRenderers (workshop & flight)
+ * can independently upload and dispose their own GPU textures.
+ */
+function isolateMaterialForInstance(src: THREE.Material): THREE.Material {
+  const cloned = src.clone();
+  const rec = cloned as unknown as Record<string, unknown>;
+  for (const slot of MAT_TEXTURE_SLOTS) {
+    const tex = rec[slot] as THREE.Texture | null | undefined;
+    if (!tex || !tex.isTexture) continue;
+    const copy = tex.clone();
+    copy.source = new THREE.Source(tex.image);
+    copy.needsUpdate = true;
+    rec[slot] = copy;
+  }
+  return cloned;
+}
+
+function loadSuitTemplate(): Promise<CachedSuitTemplate> {
+  if (cachedTemplatePromise) return cachedTemplatePromise;
+
+  lastTemplateRatio = 0;
+  cachedTemplatePromise = (async () => {
+    const loader = new GLTFLoader();
+    const draco = new DRACOLoader();
+    draco.setDecoderPath(DRACO_DECODER_PATH);
+    loader.setDRACOLoader(draco);
+
+    try {
+      const gltf = await new Promise<Awaited<ReturnType<typeof loader.loadAsync>>>(
+        (resolve, reject) => {
+          loader.load(
+            MODEL_URL,
+            resolve,
+            (e) => {
+              if (e.total) emitTemplateProgress((e.loaded / e.total) * DOWNLOAD_SHARE);
+            },
+            reject,
+          );
+        },
+      );
+
+      emitTemplateProgress(DOWNLOAD_SHARE);
+      await yieldToPaint();
+
+      const model = gltf.scene;
+      enhanceMaterials(model);
+      normalizeModel(model);
+
+      // Pack reactor / eyes / repulsors on the source hierarchy (world-space
+      // classification), then bake everything into one model-space body.
+      const glowMaterials = prepareGlowMaterials(model);
+      const { geometry: body, material } = mergeBody(model);
+
+      // ── Rig: auto-skin to the procedural skeleton ───────────────────────
+      const positions = body.getAttribute('position').array as Float32Array;
+      const indices = body.index!.array as Uint32Array;
+      const skin = computeSkinWeights(positions, indices);
+      emitTemplateProgress(0.84);
+      await yieldToPaint();
+
+      // ── Cut the movie suit-up components (clean planar seams) ───────────
+      const cut = cutArmor({
+        positions,
+        normals: body.getAttribute('normal').array as Float32Array,
+        uvs: body.getAttribute('uv').array as Float32Array,
+        indices,
+        island: skin.island,
+        islandLimb: skin.islandLimb,
+        skinIndex: skin.skinIndex,
+        skinWeight: skin.skinWeight,
+        headBone: boneIndex('head'),
+        weightsAt: (x, y, z, island, outIndex, outWeight) => {
+          const rigid = skin.islandBone[island];
+          if (rigid >= 0) {
+            outIndex[0] = rigid;
+            outWeight[0] = 1;
+            return;
+          }
+          skinWeightsAt(x, y, z, skin.islandLimb[island], outIndex, outWeight);
+        },
+      });
+      body.dispose();
+      // Red, not gold, inside the armpits (seen once the arms come up)
+      fillArmpits(cut, material);
+      // Helmet + faceplate are rigid shells on the head: skin them 100% to it
+      // so a head turn never shears the chin away from the mask
+      const headIdx = boneIndex('head');
+      for (const buf of cut) {
+        if (buf.id === 'helmet' || buf.id === 'faceplate') rigidTo(buf, headIdx);
+      }
+      emitTemplateProgress(0.95);
+      await yieldToPaint();
+
+      const baseGlow = glowMaterials.find((g) => g.material === material);
+      return {
+        cut,
+        baseMaterial: material,
+        baseGlowIntensity: baseGlow ? baseGlow.baseIntensity : null,
+      };
+    } catch (err) {
+      cachedTemplatePromise = null;
+      throw err;
+    } finally {
+      draco.dispose();
+    }
+  })();
+
+  return cachedTemplatePromise;
+}
+
 export async function loadSuitModel(
   onProgress?: (ratio: number) => void,
 ): Promise<LoadedSuitModel> {
-  const loader = new GLTFLoader();
-  const draco = new DRACOLoader();
-  draco.setDecoderPath(DRACO_DECODER_PATH);
-  loader.setDRACOLoader(draco);
-
-  const gltf = await new Promise<Awaited<ReturnType<typeof loader.loadAsync>>>(
-    (resolve, reject) => {
-      loader.load(
-        MODEL_URL,
-        resolve,
-        (e) => {
-          if (e.total) onProgress?.((e.loaded / e.total) * DOWNLOAD_SHARE);
-        },
-        reject,
-      );
-    },
-  );
-
-  onProgress?.(DOWNLOAD_SHARE);
-  await yieldToPaint();
+  if (onProgress) {
+    if (lastTemplateRatio > 0) onProgress(lastTemplateRatio);
+    templateProgressListeners.add(onProgress);
+  }
+  let template: CachedSuitTemplate;
+  try {
+    template = await loadSuitTemplate();
+  } finally {
+    if (onProgress) templateProgressListeners.delete(onProgress);
+  }
 
   const group = new THREE.Group();
   group.name = 'suitModel';
 
-  const model = gltf.scene;
-  enhanceMaterials(model);
-  normalizeModel(model);
-
-  // Pack reactor / eyes / repulsors on the source hierarchy (world-space
-  // classification), then bake everything into one model-space body.
-  const glowMaterials = prepareGlowMaterials(model);
-  const { geometry: body, material } = mergeBody(model);
-
-  // ── Rig: auto-skin to the procedural skeleton ───────────────────────
-  const positions = body.getAttribute('position').array as Float32Array;
-  const indices = body.index!.array as Uint32Array;
-  const skin = computeSkinWeights(positions, indices);
-  onProgress?.(0.82);
-  await yieldToPaint();
-
-  // ── Cut the movie suit-up components (clean planar seams) ───────────
-  const cut = cutArmor({
-    positions,
-    normals: body.getAttribute('normal').array as Float32Array,
-    uvs: body.getAttribute('uv').array as Float32Array,
-    indices,
-    island: skin.island,
-    islandLimb: skin.islandLimb,
-    skinIndex: skin.skinIndex,
-    skinWeight: skin.skinWeight,
-    headBone: boneIndex('head'),
-    weightsAt: (x, y, z, island, outIndex, outWeight) => {
-      const rigid = skin.islandBone[island];
-      if (rigid >= 0) {
-        outIndex[0] = rigid;
-        outWeight[0] = 1;
-        return;
-      }
-      skinWeightsAt(x, y, z, skin.islandLimb[island], outIndex, outWeight);
-    },
-  });
-  body.dispose();
-  // Red, not gold, inside the armpits (seen once the arms come up)
-  fillArmpits(cut, material);
-  onProgress?.(0.94);
-  await yieldToPaint();
-
   const rig = createRig();
   group.add(rig.root);
 
-  // Every part gets its own material (shared maps + program) so the reset
-  // dissolve can run per part; all of them take the systems glow.
-  const baseGlow = glowMaterials.find((g) => g.material === material);
+  // Per-instance isolated base material (fresh Texture + Source wrappers so
+  // disposing one WebGL context never affects another).
+  const instanceBase = isolateMaterialForInstance(template.baseMaterial);
+  const glowMaterials: GlowMaterial[] = [];
+  if (template.baseGlowIntensity !== null) {
+    const std = instanceBase as THREE.MeshStandardMaterial;
+    attachSystemsShader(std);
+    glowMaterials.push({ material: std, baseIntensity: template.baseGlowIntensity });
+  }
+
+  // Every part gets its own material (shared maps + program within this Suit)
+  // so the reset dissolve can run per part; all of them take the systems glow.
   const ownMaterial = (): THREE.Material => {
-    if (!baseGlow) return material;
-    const m = cloneGlowMaterial(baseGlow.material);
-    glowMaterials.push({ material: m, baseIntensity: baseGlow.baseIntensity });
+    if (template.baseGlowIntensity === null) return instanceBase;
+    const m = cloneGlowMaterial(instanceBase as THREE.MeshStandardMaterial);
+    glowMaterials.push({ material: m, baseIntensity: template.baseGlowIntensity });
     return m;
   };
 
   const pieces: ArmorPiece[] = [];
   const pieceGeos: THREE.BufferGeometry[] = [];
-  for (const buf of cut) {
+  for (const buf of template.cut) {
     const def = armorPieceDef(buf.id);
-    // Helmet + faceplate are rigid shells on the head: skin them 100% to it
-    // so a head turn never shears the chin away from the mask
-    if (def.id === 'helmet' || def.id === 'faceplate') rigidTo(buf, boneIndex('head'));
     const geo = pieceGeometry(buf);
     pieceGeos.push(geo);
     const mesh = skinnedMesh(geo, ownMaterial(), `piece-${def.id}`);
@@ -386,7 +478,6 @@ export async function loadSuitModel(
   group.add(hologram);
 
   onProgress?.(1);
-  draco.dispose();
 
   return {
     group,

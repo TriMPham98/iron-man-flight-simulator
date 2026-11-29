@@ -91,33 +91,35 @@ function readTextureImageData(
  */
 export function darkenAlbedoGlowRegions(
   material: THREE.MeshStandardMaterial,
-): void {
+  emissiveData?: { data: ImageData; w: number; h: number } | null,
+): { data: ImageData; w: number; h: number } | null {
   const map = material.map;
   const emap = material.emissiveMap;
-  if (!map?.image || !emap?.image) return;
+  if (!map?.image || !emap?.image) return emissiveData ?? null;
 
+  const em = emissiveData ?? readTextureImageData(emap);
+  if (!em) return null;
   const base = readTextureImageData(map);
-  const em = readTextureImageData(emap);
-  if (!base || !em) return;
+  if (!base) return em;
 
   const { data: baseData, w, h } = base;
-  const emData = em.data;
+  const emBytes = em.data.data;
+  const baseBytes = baseData.data;
   const darkR = 10;
   const darkG = 12;
   const darkB = 16;
 
-  for (let i = 0; i < baseData.data.length; i += 4) {
-    const elum =
-      Math.max(emData.data[i], emData.data[i + 1], emData.data[i + 2]) / 255;
-    if (elum < 0.06) continue;
-    const t = Math.min(1, elum * 1.55);
-    baseData.data[i] = Math.round(baseData.data[i] * (1 - t) + darkR * t);
-    baseData.data[i + 1] = Math.round(
-      baseData.data[i + 1] * (1 - t) + darkG * t,
-    );
-    baseData.data[i + 2] = Math.round(
-      baseData.data[i + 2] * (1 - t) + darkB * t,
-    );
+  for (let i = 0; i < baseBytes.length; i += 4) {
+    const r = emBytes[i];
+    const g = emBytes[i + 1];
+    const b = emBytes[i + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    if (maxC < 16) continue;
+    const t = Math.min(1, (maxC / 255) * 1.55);
+    const inv = 1 - t;
+    baseBytes[i] = Math.round(baseBytes[i] * inv + darkR * t);
+    baseBytes[i + 1] = Math.round(baseBytes[i + 1] * inv + darkG * t);
+    baseBytes[i + 2] = Math.round(baseBytes[i + 2] * inv + darkB * t);
   }
 
   try {
@@ -125,13 +127,14 @@ export function darkenAlbedoGlowRegions(
     canvas.width = w;
     canvas.height = h;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    if (!ctx) return em;
     ctx.putImageData(baseData, 0, 0);
     map.image = canvas;
     map.needsUpdate = true;
   } catch {
     // leave albedo
   }
+  return em;
 }
 
 /**
@@ -141,40 +144,47 @@ export function darkenAlbedoGlowRegions(
 export function packSystemsEmissiveMap(
   root: THREE.Object3D,
   material: THREE.MeshStandardMaterial,
+  emissiveData?: { data: ImageData; w: number; h: number } | null,
 ): void {
   const emap = material.emissiveMap;
   if (!emap?.image) return;
 
-  const src = readTextureImageData(emap);
+  const src = emissiveData ?? readTextureImageData(emap);
   if (!src) return;
   const { data: srcData, w, h } = src;
+  const srcBytes = srcData.data;
 
   const packed = new ImageData(w, h);
-  // glTF UVs + three flipY=false: origin top-left, same as canvas ImageData
-  const uvToPixel = (u: number, v: number) => ({
-    px: Math.round(THREE.MathUtils.clamp(u, 0, 1) * (w - 1)),
-    py: Math.round(THREE.MathUtils.clamp(v, 0, 1) * (h - 1)),
-  });
+  const outBytes = packed.data;
+  const wM1 = w - 1;
+  const hM1 = h - 1;
 
   const stamp = (
     u: number,
     v: number,
-    lum: number,
-    sys: SuitSystem,
-    radius = 1,
+    ch: number,
+    radius: number,
   ) => {
-    if (lum < 0.04) return;
-    const { px, py } = uvToPixel(u, v);
-    const ch = channelIndex(sys);
-    const strength = Math.min(255, Math.round(lum * 255));
-    for (let dy = -radius; dy <= radius; dy++) {
-      for (let dx = -radius; dx <= radius; dx++) {
-        const x = px + dx;
-        const y = py + dy;
-        if (x < 0 || y < 0 || x >= w || y >= h) continue;
-        const i = (y * w + x) * 4;
-        packed.data[i + ch] = Math.max(packed.data[i + ch], strength);
-        packed.data[i + 3] = 255;
+    const uc = u < 0 ? 0 : u > 1 ? 1 : u;
+    const vc = v < 0 ? 0 : v > 1 ? 1 : v;
+    const px = Math.round(uc * wM1);
+    const py = Math.round(vc * hM1);
+    const si = (py * w + px) * 4;
+    const r = srcBytes[si];
+    const g = srcBytes[si + 1];
+    const b = srcBytes[si + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    // Fast skip: ~98% of the suit has dark emissive texels (< 0.04 * 255 ≈ 10)
+    if (maxC < 11) return;
+    const x0 = px - radius < 0 ? 0 : px - radius;
+    const x1 = px + radius >= w ? wM1 : px + radius;
+    const y0 = py - radius < 0 ? 0 : py - radius;
+    const y1 = py + radius >= h ? hM1 : py + radius;
+    for (let y = y0; y <= y1; y++) {
+      let idx = (y * w + x0) * 4;
+      for (let x = x0; x <= x1; x++, idx += 4) {
+        if (maxC > outBytes[idx + ch]) outBytes[idx + ch] = maxC;
+        outBytes[idx + 3] = 255;
       }
     }
   };
@@ -182,20 +192,20 @@ export function packSystemsEmissiveMap(
   root.updateMatrixWorld(true);
   let minY = Infinity;
   let maxY = -Infinity;
+  const tmp = new THREE.Vector3();
   root.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
     const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
     if (!pos) return;
-    const v = new THREE.Vector3();
+    const mw = mesh.matrixWorld;
     for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-      minY = Math.min(minY, v.y);
-      maxY = Math.max(maxY, v.y);
+      tmp.fromBufferAttribute(pos, i).applyMatrix4(mw);
+      if (tmp.y < minY) minY = tmp.y;
+      if (tmp.y > maxY) maxY = tmp.y;
     }
   });
   const yRange = Math.max(1e-4, maxY - minY);
-  const tmp = new THREE.Vector3();
   const a = new THREE.Vector3();
   const b = new THREE.Vector3();
   const c = new THREE.Vector3();
@@ -207,76 +217,87 @@ export function packSystemsEmissiveMap(
     const uv = mesh.geometry.getAttribute('uv') as THREE.BufferAttribute | null;
     if (!pos || !uv) return;
 
+    const mw = mesh.matrixWorld;
     const index = mesh.geometry.index;
-    const triCount = index ? index.count / 3 : pos.count / 3;
-    const getIdx = (t: number, k: number) =>
-      index ? index.getX(t * 3 + k) : t * 3 + k;
+    const indexArr = index ? index.array : null;
+    const triCount = (index ? index.count : pos.count) / 3;
 
     for (let t = 0; t < triCount; t++) {
-      const i0 = getIdx(t, 0);
-      const i1 = getIdx(t, 1);
-      const i2 = getIdx(t, 2);
-      a.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
-      b.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
-      c.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+      const base3 = t * 3;
+      const i0 = indexArr ? indexArr[base3] : base3;
+      const i1 = indexArr ? indexArr[base3 + 1] : base3 + 1;
+      const i2 = indexArr ? indexArr[base3 + 2] : base3 + 2;
+
+      const u0 = uv.getX(i0);
+      const v0 = uv.getY(i0);
+      const u1 = uv.getX(i1);
+      const v1 = uv.getY(i1);
+      const u2 = uv.getX(i2);
+      const v2 = uv.getY(i2);
+
+      // Quick vertex/centroid luminance check before world-space classification
+      const uc0 = u0 < 0 ? 0 : u0 > 1 ? 1 : u0;
+      const vc0 = v0 < 0 ? 0 : v0 > 1 ? 1 : v0;
+      const uc1 = u1 < 0 ? 0 : u1 > 1 ? 1 : u1;
+      const vc1 = v1 < 0 ? 0 : v1 > 1 ? 1 : v1;
+      const uc2 = u2 < 0 ? 0 : u2 > 1 ? 1 : u2;
+      const vc2 = v2 < 0 ? 0 : v2 > 1 ? 1 : v2;
+      const s0 = (Math.round(vc0 * hM1) * w + Math.round(uc0 * wM1)) * 4;
+      const s1 = (Math.round(vc1 * hM1) * w + Math.round(uc1 * wM1)) * 4;
+      const s2 = (Math.round(vc2 * hM1) * w + Math.round(uc2 * wM1)) * 4;
+      const cu = (u0 + u1 + u2) / 3;
+      const cv = (v0 + v1 + v2) / 3;
+      const sc = (Math.round((cv < 0 ? 0 : cv > 1 ? 1 : cv) * hM1) * w + Math.round((cu < 0 ? 0 : cu > 1 ? 1 : cu) * wM1)) * 4;
+      if (
+        srcBytes[s0] < 11 && srcBytes[s0 + 1] < 11 && srcBytes[s0 + 2] < 11 &&
+        srcBytes[s1] < 11 && srcBytes[s1 + 1] < 11 && srcBytes[s1 + 2] < 11 &&
+        srcBytes[s2] < 11 && srcBytes[s2 + 1] < 11 && srcBytes[s2 + 2] < 11 &&
+        srcBytes[sc] < 11 && srcBytes[sc + 1] < 11 && srcBytes[sc + 2] < 11
+      ) {
+        continue;
+      }
+
+      a.fromBufferAttribute(pos, i0).applyMatrix4(mw);
+      b.fromBufferAttribute(pos, i1).applyMatrix4(mw);
+      c.fromBufferAttribute(pos, i2).applyMatrix4(mw);
       tmp.copy(a).add(b).add(c).multiplyScalar(1 / 3);
-      const sys = classifySystemPoint(tmp, minY, yRange);
+      const ch = channelIndex(classifySystemPoint(tmp, minY, yRange));
 
-      for (const vi of [i0, i1, i2]) {
-        const u = uv.getX(vi);
-        const v = uv.getY(vi);
-        const { px, py } = uvToPixel(u, v);
-        const si = (py * w + px) * 4;
-        const lum =
-          Math.max(srcData.data[si], srcData.data[si + 1], srcData.data[si + 2]) /
-          255;
-        stamp(u, v, lum, sys, 2);
-      }
-
-      // Midpoints for denser coverage on small glow islands
-      const uvs = [
-        [(uv.getX(i0) + uv.getX(i1)) * 0.5, (uv.getY(i0) + uv.getY(i1)) * 0.5],
-        [(uv.getX(i1) + uv.getX(i2)) * 0.5, (uv.getY(i1) + uv.getY(i2)) * 0.5],
-        [(uv.getX(i2) + uv.getX(i0)) * 0.5, (uv.getY(i2) + uv.getY(i0)) * 0.5],
-        [
-          (uv.getX(i0) + uv.getX(i1) + uv.getX(i2)) / 3,
-          (uv.getY(i0) + uv.getY(i1) + uv.getY(i2)) / 3,
-        ],
-      ] as const;
-      for (const [u, v] of uvs) {
-        const { px, py } = uvToPixel(u, v);
-        const si = (py * w + px) * 4;
-        const lum =
-          Math.max(srcData.data[si], srcData.data[si + 1], srcData.data[si + 2]) /
-          255;
-        stamp(u, v, lum, sys, 1);
-      }
+      stamp(u0, v0, ch, 2);
+      stamp(u1, v1, ch, 2);
+      stamp(u2, v2, ch, 2);
+      // Midpoints & centroid for denser coverage on small glow islands
+      stamp((u0 + u1) * 0.5, (v0 + v1) * 0.5, ch, 1);
+      stamp((u1 + u2) * 0.5, (v1 + v2) * 0.5, ch, 1);
+      stamp((u2 + u0) * 0.5, (v2 + v0) * 0.5, ch, 1);
+      stamp(cu, cv, ch, 1);
     }
   });
 
   // Fill any leftover bright source texels using nearest packed neighbor
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const srcLum = Math.max(
-        srcData.data[i],
-        srcData.data[i + 1],
-        srcData.data[i + 2],
-      );
+    let i = y * w * 4;
+    for (let x = 0; x < w; x++, i += 4) {
+      const r0 = srcBytes[i];
+      const g0 = srcBytes[i + 1];
+      const b0 = srcBytes[i + 2];
+      const srcLum = r0 > g0 ? (r0 > b0 ? r0 : b0) : g0 > b0 ? g0 : b0;
       if (srcLum < 20) continue;
-      if (packed.data[i] + packed.data[i + 1] + packed.data[i + 2] > 0) continue;
+      if (outBytes[i] + outBytes[i + 1] + outBytes[i + 2] > 0) continue;
 
       let best = -1;
       let bestD = Infinity;
-      for (let r = 1; r <= 6 && best < 0; r++) {
-        for (let dy = -r; dy <= r; dy++) {
-          for (let dx = -r; dx <= r; dx++) {
-            const nx = x + dx;
-            const ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-            const ni = (ny * w + nx) * 4;
+      for (let rad = 1; rad <= 6 && best < 0; rad++) {
+        const dy0 = y - rad < 0 ? -y : -rad;
+        const dy1 = y + rad >= h ? hM1 - y : rad;
+        const dx0 = x - rad < 0 ? -x : -rad;
+        const dx1 = x + rad >= w ? wM1 - x : rad;
+        for (let dy = dy0; dy <= dy1; dy++) {
+          const rowOff = (y + dy) * w;
+          for (let dx = dx0; dx <= dx1; dx++) {
+            const ni = (rowOff + x + dx) * 4;
             for (let ch = 0; ch < 3; ch++) {
-              if (packed.data[ni + ch] > 0) {
+              if (outBytes[ni + ch] > 0) {
                 const d = dx * dx + dy * dy;
                 if (d < bestD) {
                   bestD = d;
@@ -288,12 +309,12 @@ export function packSystemsEmissiveMap(
         }
       }
       if (best >= 0) {
-        packed.data[i + best] = srcLum;
-        packed.data[i + 3] = 255;
+        outBytes[i + best] = srcLum;
+        outBytes[i + 3] = 255;
       } else {
         // Unclassified bright texel → reactor (chest core is the usual leftover)
-        packed.data[i] = srcLum;
-        packed.data[i + 3] = 255;
+        outBytes[i] = srcLum;
+        outBytes[i + 3] = 255;
       }
     }
   }

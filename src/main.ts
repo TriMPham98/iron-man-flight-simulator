@@ -83,27 +83,26 @@ async function boot(): Promise<void> {
 
   const ui = createOverlay();
   const reducedMotion = prefersReducedMotion();
-  // The flight sim builds behind the workshop (see src/transition): started
-  // now so its long one-off bakes run under this loader, overlapping the
-  // downloads, and the rest in idle time once the hangar is up.
+  // The flight sim builds behind the workshop (see src/transition), started
+  // in idle time once the workshop is up and revealed so it never competes for
+  // network, CPU, or WebGL shader compilation during this boot screen.
   // ?noflight skips it (the FLY link then just navigates).
   const flightPreload = !new URLSearchParams(location.search).has('noflight');
   const handoff: FlightHandoff = createFlightHandoff({ reducedMotion });
-  if (flightPreload) void handoff.preload().catch(() => undefined);
   const flying = () => handoff.isActive();
 
   if (reducedMotion) {
     document.body.classList.add('reduced-motion');
   }
 
-  // ── Phase 1: fetch everything in parallel (HTML loader only) ──────
+  // ── Phase 1: fetch critical boot assets in parallel ───────────────
   // Do NOT create a WebGL context on the page canvas yet. On many GPUs the
   // hangar clear color + floor paint through the loader as a gray band that
   // grows with setSize — that is the “resizing gray section” on refresh.
   //
   // Boot progress is a weighted sum of every task, so the eased bar moves
   // steadily from 0 to 100 instead of jumping between phases.
-  const WEIGHTS = { fonts: 0.03, suit: 0.5, audio: 0.17, hangar: 0.1, gpu: 0.2 } as const;
+  const WEIGHTS = { fonts: 0.04, suit: 0.56, audio: 0.08, hangar: 0.14, gpu: 0.18 } as const;
   const done: Record<keyof typeof WEIGHTS, number> = { fonts: 0, suit: 0, audio: 0, hangar: 0, gpu: 0 };
   const report = (task: keyof typeof WEIGHTS, r: number, stage?: Parameters<typeof ui.setLoadingProgress>[1]) => {
     done[task] = Math.max(done[task], Math.min(1, r));
@@ -113,8 +112,8 @@ async function boot(): Promise<void> {
   };
   report('fonts', 0, 'core');
 
-  // HUD fonts first: the INITIATE label is fitted to its nucleus and would
-  // jump when a late webfont swaps in mid-handoff
+  // HUD fonts: fast wait with tight cap so slow/offline webfonts never stall boot
+  // (ensureJarvisFont refits the INITIATE label if fonts finish later)
   const fonts = (async () => {
     try {
       await Promise.race([
@@ -123,7 +122,7 @@ async function boot(): Promise<void> {
           document.fonts.load('400 1em "JetBrains Mono"'),
           document.fonts.load('600 1em "JetBrains Mono"'),
         ]).then(() => document.fonts.ready),
-        new Promise((r) => setTimeout(r, 3000)),
+        new Promise((r) => setTimeout(r, 350)),
       ]);
     } catch {
       /* fall back to system fonts */
@@ -131,27 +130,40 @@ async function boot(): Promise<void> {
     report('fonts', 1);
   })();
 
-  // Every SFX clip buffered into the engine's warm pool alongside the mesh
-  // download, so no cue in the sequence waits on the network
+  // Only warm the tiny INITIATE startup VO (20 KB) during boot so play() stays
+  // synchronous inside the first click; the rest of the catalog warms in
+  // small batches after the scene reveals, prioritizing flight-launch cues.
   const audioTimeline = createAudioTimelinePanel();
   let jarvisStartupDur = JARVIS_STARTUP_SEC;
-  const audioFiles = [...new Set([JARVIS_STARTUP_FILE, ...SOUNDS.map((snd) => snd.file)])];
-  let audioDone = 0;
+  const LAUNCH_PRIORITY_AUDIO = [
+    'binary-code-interface.mp3',
+    'metal-sliding.mp3',
+    'unclamp.mp3',
+    'steam-release.mp3',
+    'thruster-ignite.mp3',
+    'thruster-burn.mp3',
+  ] as const;
+  const backgroundAudioFiles = [
+    ...new Set([
+      ...LAUNCH_PRIORITY_AUDIO,
+      ...SOUNDS.map((snd) => snd.file),
+    ]),
+  ].filter((f) => f !== JARVIS_STARTUP_FILE);
+
   const audio = Promise.all([
-    ...audioFiles.map((file) =>
-      audioTimeline.engine.warm(file).then(() => report('audio', ++audioDone / audioFiles.length)),
-    ),
-    audioTimeline.engine.probeDuration(JARVIS_STARTUP_FILE).then((d) => {
+    audioTimeline.engine.warm(JARVIS_STARTUP_FILE, 600).then(() => report('audio', 0.85)),
+    audioTimeline.engine.probeDuration(JARVIS_STARTUP_FILE, 600).then((d) => {
       if (d > 0.05) jarvisStartupDur = d;
+      report('audio', 1);
     }),
   ]);
 
   const suit = await Suit.create((r) => report('suit', r, r < 0.7 ? 'mesh' : undefined));
-  await simplifierReady.catch(() => undefined);
+  await Promise.race([simplifierReady.catch(() => undefined), new Promise((r) => setTimeout(r, 300))]);
   await fonts;
   report('hangar', 0, done.audio < 1 ? 'audio' : 'hangar');
   await audio;
-  report('hangar', 0, 'hangar');
+  report('hangar', 0.15, 'hangar');
 
   // ── Phase 2: build scene off-screen (#app still hidden) ──────────
   // Full fidelity on desktop: max DPR 1.75 (phones / tablets: deviceProfile)
@@ -486,6 +498,10 @@ async function boot(): Promise<void> {
       controls.enabled = false;
       document.body.classList.remove('fly-offered');
       ui.retire();
+      // Unlock workshop audio synchronously inside the FLY click gesture so
+      // launch cues never hit NotAllowedError when skipping INITIATE.
+      void audioTimeline.engine.unlock();
+      for (const f of LAUNCH_PRIORITY_AUDIO) audioTimeline.engine.preload(f);
       // The helmet HUD booting: the library's interface chatter, briefly
       audioTimeline.engine.play({
         id: 'handoff-hud',
@@ -537,33 +553,31 @@ async function boot(): Promise<void> {
   });
 
   // Compile every shader and upload every texture now (incl. the ones the
-  // fitting / flight check / diagnostic use later) so nothing stalls mid-run
+  // fitting / flight check use later) so nothing stalls mid-run.
+  // Diagnostic wireframe (only used ~60s later) is deferred to idle time.
   report('hangar', 1, 'hud');
-  suit.prepareDiagnosticScan();
+  await new Promise<void>((r) => setTimeout(r, 0));
+  report('gpu', 0.2);
   await warmUp(renderer, scene, camera, () => {
     // Also the workshop's off-screen scan view (its own scene)
     workshop.update(0, renderer);
     contact.update();
     post.render(0);
   });
-  report('gpu', 0.75);
+  report('gpu', 0.85);
 
   // ── Phase 3: scene ready under the loader ────────────────────────
-  // Show #app beneath an opaque veil and run the real loop for a few
-  // frames: post-processing targets, adaptive resolution and the first
-  // shadow / bloom passes all settle before anything is seen, so the
-  // reveal's first visible frame is already a steady one.
+  // Show #app beneath an opaque veil and run one real settle frame so
+  // post-processing targets and bloom passes are live before reveal.
   document.body.classList.add('scene-ready');
   ui.syncDirectorChrome();
   session.refreshHintCopy();
   loop();
-  for (let i = 0; i < 4; i++) {
-    await new Promise<void>((r) => setTimeout(r, 34));
-    report('gpu', 0.75 + (i + 1) * 0.0625);
-  }
-  // Let the eased bar land on 100% and read SYSTEMS READY for a beat
+  await new Promise<void>((r) => setTimeout(r, 16));
+  report('gpu', 1);
+  // Let the fast eased bar land on 100% (with background-tab safety)
   await ui.loadingFilled();
-  await new Promise<void>((r) => setTimeout(r, reducedMotion ? 0 : 260));
+  if (!reducedMotion) await new Promise<void>((r) => setTimeout(r, 40));
 
   // Hangar idle until the user initiates (JARVIS cyan CTA).
   // Space / Enter / R / click all fire once; later loops use auto-replay.
@@ -596,6 +610,17 @@ async function boot(): Promise<void> {
   ui.showHud();
   introCam.begin();
   document.body.classList.add('scene-revealed');
+
+  // Post-reveal idle tasks: warm remaining SFX in small batches, prebuild
+  // diagnostic wireframe, and preload the flight sim without hurting boot.
+  void idleTick().then(() => {
+    if (retired) return;
+    void audioTimeline.engine.warmBatch(backgroundAudioFiles, 4);
+    if (flightPreload) void handoff.preload().catch(() => undefined);
+    void idleTick().then(() => {
+      if (!retired) suit.prepareDiagnosticScan();
+    });
+  });
 }
 
 boot().catch((err) => {

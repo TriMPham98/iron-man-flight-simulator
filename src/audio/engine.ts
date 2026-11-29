@@ -67,6 +67,7 @@ const SILENT_WAV =
 
 type ActiveVoice = {
   id: string;
+  file: string;
   audio: HTMLAudioElement;
   stopTimer: number;
   /** Peak clip gain 0–1 (before master). */
@@ -108,7 +109,8 @@ export function createAudioEngine() {
     try {
       voice.audio.pause();
       const src = voice.audio.currentSrc || voice.audio.src;
-      // Blob URLs must be released; catalog files stay warm for the next hit.
+      // Blob URLs must be released; catalog files return to the warm pool so
+      // repeat hits (e.g. launch cues) reuse a decoded, unlocked element.
       if (src.startsWith('blob:')) {
         voice.audio.removeAttribute('src');
         voice.audio.load();
@@ -117,6 +119,9 @@ export function createAudioEngine() {
           voice.audio.currentTime = 0;
         } catch {
           /* ignore */
+        }
+        if (voice.audio.readyState >= 2 && !warmPool.has(voice.file)) {
+          warmPool.set(voice.file, voice.audio);
         }
       }
     } catch {
@@ -161,18 +166,21 @@ export function createAudioEngine() {
   };
 
   /**
-   * Stop every active voice except the given ids.
+   * Stop every active voice except those matched by `keepIds` or `keepPredicate`.
    * Used so assembly transport can re-arm timeline SFX without killing
-   * one-shots (e.g. JARVIS startup VO on INITIATE).
+   * one-shots (e.g. JARVIS startup VO on INITIATE or flight handoff cues).
    */
-  const stopAllExcept = (keepIds: readonly string[]) => {
-    if (!keepIds.length) {
+  const stopAllExcept = (
+    keepIds: readonly string[],
+    keepPredicate?: (id: string) => boolean,
+  ) => {
+    if (!keepIds.length && !keepPredicate) {
       stop();
       return;
     }
     const keep = new Set(keepIds);
     for (const v of [...active.values()]) {
-      if (keep.has(v.id)) continue;
+      if (keep.has(v.id) || keepPredicate?.(v.id)) continue;
       stopVoice(v);
     }
   };
@@ -217,56 +225,66 @@ export function createAudioEngine() {
   };
 
   /**
-   * Fully buffer a clip to canplaythrough and keep the element in the warm
-   * pool. Await this before showing INITIATE so the VO play() is synchronous
-   * and stays inside the user-gesture window.
+   * Buffer a clip to readyState >= 2 (`canplay`) and keep the element in the
+   * warm pool. Bounded timeout ensures a stalled or throttled media pipeline
+   * can never block boot.
    */
-  const warm = (file: string): Promise<void> => {
+  const warm = (file: string, timeoutMs = 1200): Promise<void> => {
     const existing = warmPool.get(file);
-    if (existing && existing.readyState >= 3 /* HAVE_FUTURE_DATA */) {
+    if (existing && existing.readyState >= 2 /* HAVE_CURRENT_DATA */) {
       return Promise.resolve();
     }
 
     return new Promise((resolve) => {
       let settled = false;
+      let timer = 0;
       const finish = (el?: HTMLAudioElement) => {
         if (settled) return;
         settled = true;
+        if (timer) window.clearTimeout(timer);
         if (el) warmPool.set(file, el);
         resolve();
       };
 
       try {
         const a = makeAudio(file);
-        if (a.readyState >= 3) {
+        if (a.readyState >= 2) {
           finish(a);
           return;
         }
-        a.addEventListener(
-          'canplaythrough',
-          () => {
-            finish(a);
-          },
-          { once: true },
-        );
-        a.addEventListener(
-          'error',
-          () => {
-            finish();
-          },
-          { once: true },
-        );
+        a.addEventListener('canplay', () => finish(a), { once: true });
+        a.addEventListener('canplaythrough', () => finish(a), { once: true });
+        a.addEventListener('error', () => finish(), { once: true });
         try {
           a.load();
         } catch {
           finish(a);
         }
-        // Don't block boot forever on a hung decode
-        window.setTimeout(() => finish(a), 4000);
+        timer = window.setTimeout(() => finish(a), timeoutMs);
       } catch {
         finish();
       }
     });
+  };
+
+  /** Warm a list of files with bounded concurrency so media players aren't starved. */
+  const warmBatch = async (
+    files: readonly string[],
+    concurrency = 4,
+    onItem?: (done: number, total: number) => void,
+  ): Promise<void> => {
+    let idx = 0;
+    let done = 0;
+    const total = files.length;
+    const worker = async () => {
+      while (idx < total) {
+        const file = files[idx++]!;
+        await warm(file);
+        onItem?.(++done, total);
+      }
+    };
+    const count = Math.min(Math.max(1, concurrency), total);
+    await Promise.all(Array.from({ length: count }, worker));
   };
 
   // Capture any early interaction so late-scheduled SFX still play on Vercel.
@@ -331,6 +349,7 @@ export function createAudioEngine() {
 
     const voice: ActiveVoice = {
       id: req.id,
+      file: req.file,
       audio,
       stopTimer: 0,
       peakVolume: peak,
@@ -470,14 +489,16 @@ export function createAudioEngine() {
    * Some VBR/ADTS MP3s report `Infinity` until a seek forces the decoder to
    * scan length — fall back to that before defaulting to 1s.
    */
-  const probeDuration = (file: string): Promise<number> =>
+  const probeDuration = (file: string, timeoutMs = 1000): Promise<number> =>
     new Promise((resolve) => {
       const a = new Audio();
       a.preload = 'metadata';
       let settled = false;
+      let overallTimer = 0;
       const done = (sec: number) => {
         if (settled) return;
         settled = true;
+        if (overallTimer) window.clearTimeout(overallTimer);
         try {
           a.removeAttribute('src');
           a.load();
@@ -486,6 +507,8 @@ export function createAudioEngine() {
         }
         resolve(sec > 0 && Number.isFinite(sec) ? sec : 1);
       };
+
+      overallTimer = window.setTimeout(() => done(1), timeoutMs);
 
       const finishFromDuration = () => {
         const d = a.duration;
@@ -540,6 +563,7 @@ export function createAudioEngine() {
     unlock,
     preload,
     warm,
+    warmBatch,
     isUnlocked: () => unlocked,
     isMuted: () => muted,
     setMuted: (m: boolean) => {

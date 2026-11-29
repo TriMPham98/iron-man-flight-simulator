@@ -1053,19 +1053,13 @@ export function createOverlay(): OverlayHandles {
     li.classList.toggle('is-ok', ok);
   };
   const loadFilledWaiters: Array<() => void> = [];
-  const tickLoading = (now: number) => {
-    const dt = loadLast ? Math.min(0.1, (now - loadLast) / 1000) : 0.016;
-    loadLast = now;
-    // Critically-damped chase + a floor speed so the last few % never crawl
-    const gap = loadTarget - loadShown;
-    loadShown = gap <= 0 ? loadTarget : Math.min(loadTarget, loadShown + gap * Math.min(1, dt * 5) + dt * 0.12);
-    const done = loadShown >= 0.999 && loadTarget >= 1;
-    const pct = Math.round(loadShown * 100);
-    if (pct !== lastPct) {
+  const paintLoading = (value: number, done: boolean) => {
+    const pct = Math.round(value * 100);
+    if (pct !== lastPct || done) {
       lastPct = pct;
       // Compositor-only: scaleX instead of width, so the bar never relayouts
-      loadingFill.style.transform = `scaleX(${loadShown.toFixed(4)})`;
-      loading.style.setProperty('--load-p', loadShown.toFixed(4));
+      loadingFill.style.transform = `scaleX(${value.toFixed(4)})`;
+      loading.style.setProperty('--load-p', value.toFixed(4));
       if (loadingPct) loadingPct.textContent = `${pct}%`;
     }
     const clock = `T+${loadSecs().toFixed(2).padStart(5, '0')}`;
@@ -1094,6 +1088,24 @@ export function createOverlay(): OverlayHandles {
         node.classList.toggle('is-done', done || idx < loadStage);
       }
     }
+  };
+  const finishLoadingBar = () => {
+    loadShown = 1;
+    paintLoading(1, true);
+    if (loadRaf) {
+      cancelAnimationFrame(loadRaf);
+      loadRaf = 0;
+    }
+    loadFilledWaiters.splice(0).forEach((r) => r());
+  };
+  const tickLoading = (now: number) => {
+    const dt = loadLast ? Math.min(0.1, (now - loadLast) / 1000) : 0.016;
+    loadLast = now;
+    // Fast critically-damped chase + strong floor speed so boot finishes snappily
+    const gap = loadTarget - loadShown;
+    loadShown = gap <= 0 ? loadTarget : Math.min(loadTarget, loadShown + gap * Math.min(1, dt * 20) + dt * 0.85);
+    const done = loadShown >= 0.999 && loadTarget >= 1;
+    paintLoading(done ? 1 : loadShown, done);
     if (done) {
       loadRaf = 0;
       loadFilledWaiters.splice(0).forEach((r) => r());
@@ -1106,12 +1118,36 @@ export function createOverlay(): OverlayHandles {
     setLoadingProgress: (p: number, stage?: LoadingStageId) => {
       loadTarget = Math.max(loadTarget, Math.min(1, Math.max(0, p)));
       if (stage) loadStage = LOADING_STAGES.findIndex((s) => s.id === stage);
+      if (typeof document !== 'undefined' && document.hidden) {
+        // Background tabs throttle rAF; keep DOM progress synced anyway
+        loadShown = loadTarget;
+        paintLoading(loadShown, loadShown >= 0.999 && loadTarget >= 1);
+      }
       if (!loadRaf) loadRaf = requestAnimationFrame(tickLoading);
     },
-    loadingFilled: () =>
-      loadShown >= 0.999 && loadTarget >= 1
-        ? Promise.resolve()
-        : new Promise<void>((resolve) => loadFilledWaiters.push(resolve)),
+    loadingFilled: () => {
+      if (loadShown >= 0.999 && loadTarget >= 1) return Promise.resolve();
+      if (loadTarget >= 1 && typeof document !== 'undefined' && document.hidden) {
+        finishLoadingBar();
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        let done = false;
+        const wake = () => {
+          if (done) return;
+          done = true;
+          window.clearTimeout(guard);
+          resolve();
+        };
+        loadFilledWaiters.push(wake);
+        // Never stall boot if rAF pauses (e.g. backgrounded tab)
+        const guard = window.setTimeout(() => {
+          if (done) return;
+          if (loadTarget >= 1) finishLoadingBar();
+          wake();
+        }, 250);
+      });
+    },
     hideLoading: () => {
       // Soft dissolve into INITIATE when the gate follows; hard fade if alone.
       beginLoadingHandoff();

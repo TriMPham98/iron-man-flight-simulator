@@ -39,16 +39,18 @@ async function boot(): Promise<void> {
   await app.build();
   (window as unknown as Record<string, unknown>).__flight = app.hooks();
 
-  // Under the boot screen: every program compiled (in parallel), every
-  // texture uploaded, every draw's pipeline built and a few frames settled,
-  // so the title's first frame is a steady one
+  // Under the boot screen: every program compiled (bounded timeout), textures
+  // uploaded, pipeline built and a settle frame run so the title's first frame
+  // is steady. Interactive play doesn't stall on all 75 MP3s downloading.
+  const capture = app.query.has('capture');
   screens.progress(0.75, 'WARMING · SHADERS + PIPELINES');
-  await app.warm(3);
-  screens.progress(0.95);
-  await app.audioReady;
+  await app.warm(capture ? 3 : 1);
+  if (capture) {
+    screens.progress(0.98);
+    await app.audioReady;
+  }
   screens.progress(1, 'SYSTEMS NOMINAL');
 
-  const capture = app.query.has('capture');
   if (capture) {
     // Frame-stepped capture: the page renders one frame per call and hands
     // back everything that happened on it (the sound layer is cued from this)
