@@ -54,6 +54,13 @@ const offText = (d: number) =>
 
 /** The glass behind the panels. */
 const GLASS = 'rgba(2, 14, 24, 0.34)';
+/** How long the house stays on alert after a round lands on it (s): the radar ping, the chevron home, the callout. */
+const HOUSE_ALERT = 3.5;
+
+/** The house's tier colour: quiet cyan, amber under 60%, red under 30%. */
+function houseTone(hp: number): string {
+  return hp < 0.3 ? RED : hp < 0.6 ? AMBER : CYAN;
+}
 const JARVIS_TAG = 'J.A.R.V.I.S.  ';
 /** The holographic bloom round the linework (a CSS filter on the canvas, composited on the GPU). */
 const GLOW = 'drop-shadow(0 0 4px rgba(90, 215, 255, 0.42))';
@@ -181,6 +188,9 @@ export class Hud {
   private time = 0;
   private readonly lines: Line[] = [];
   private readonly _v = new THREE.Vector3();
+  private readonly _v2 = new THREE.Vector3();
+  /** Where the top-right column's plate ends this frame (CSS px), for what tucks under it. */
+  private stackBottom = 0;
   private readonly _w = new THREE.Vector3();
   private readonly _u = new THREE.Vector3();
   private readonly _p = new THREE.Vector3();
@@ -242,6 +252,15 @@ export class Hud {
   private armorGhost = 1;
   private ghostHold = 0;
   private armorFlash = 0;
+  /**
+   * The house: what it lost hangs on its bar as a ghost before it drains, a
+   * few seconds of alert after each round lands on it (the radar ping, the
+   * chevron home, the callout), and a 0–1 flash for the shock ring and marker.
+   */
+  private houseGhost = 1;
+  private houseGhostHold = 0;
+  private houseAlert = 0;
+  private housePing = 0;
   /** The reticle's kick on a repulsor shot (0–1). */
   private recoil = 0;
   /** Thrust as the bar shows it (eased). */
@@ -409,14 +428,23 @@ export class Hud {
       case 'intercept':
         this.showBanner('INTERCEPT', e.text === 'house' ? 'HOUSE BATTERY · ROUND DOWN' : 'POINT DEFENCE · ROUND DOWN', CYAN, true);
         break;
-      case 'houseHit':
+      case 'houseHit': {
         this.shake = Math.min(1, this.shake + 0.25);
+        this.houseAlert = HOUSE_ALERT;
+        this.houseGhostHold = 0.6;
+        this.housePing = 1;
+        // Near the end, each hit tears the projection a little: JARVIS's servers are in that house
+        if ((e.value ?? 1) < 0.25) this.glitch = Math.max(this.glitch, 0.4);
         break;
+      }
       case 'houseLost':
         this.glitch = 1;
         break;
       case 'redeploy':
         this.bootT = 0;
+        this.houseGhost = 1;
+        this.houseAlert = 0;
+        this.housePing = 0;
         this.tally = null;
         this.summary = null;
         break;
@@ -550,6 +578,11 @@ export class Hud {
     // What the armour lost hangs on the arc a beat, then drains
     if (combat.armor >= this.armorGhost) this.armorGhost = combat.armor;
     else if ((this.ghostHold -= dt) <= 0) this.armorGhost = Math.max(combat.armor, this.armorGhost - dt * 0.4);
+    // …and the house's the same way on its bar
+    if (combat.houseHp >= this.houseGhost) this.houseGhost = combat.houseHp;
+    else if ((this.houseGhostHold -= dt) <= 0) this.houseGhost = Math.max(combat.houseHp, this.houseGhost - dt * 0.3);
+    this.houseAlert = Math.max(0, this.houseAlert - dt);
+    this.housePing = Math.max(0, this.housePing - dt * 1.4);
     this.thrustShown += (m.throttle - this.thrustShown) * (1 - Math.exp(-dt / 0.08));
     const g = this.ctx;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -579,7 +612,7 @@ export class Hud {
     this.panel('ladder', 0, 0, () => this.drawLadder(g, cam, cx, cy, s));
     this.panel('reticle', 0, 0, () => this.drawReticle(g, cx, cy, s, combat));
     this.drawMarkers(g, cam, m, s);
-    this.drawPadMarker(g, cam, m, s);
+    this.drawPadMarker(g, cam, m, combat, s);
     this.drawTargets(g, cam, m, combat, s);
     this.drawHousePartyMarkers(g, cam, m, combat, s);
     this.drawCloseQuartersPrompts(g, cam, m, combat, cx, cy, s);
@@ -650,15 +683,26 @@ export class Hud {
    * a sparkline of the last frames' times against a 60 fps line, and the
    * mean frame time and the window's worst frame. Bands go amber and red.
    */
+  /**
+   * The right-hand column every panel on that side lines up to: its right
+   * edge (the same margin as Weapons and the awards) and the width of the
+   * radar's bezel, which the plate under it matches.
+   */
+  private rightColumn(s: number): { right: number; width: number; left: number } {
+    const right = this.w - 22 * s;
+    const width = 140 * s;
+    return { right, width, left: right - width };
+  }
+
   private drawFps(g: CanvasRenderingContext2D, s: number): void {
     const w = 98 * s;
     const h = 46 * s;
-    const radarLeft = this.w - 40 * s - 124 * s;
-    const rightBound = radarLeft - 14 * s;
-    // Tuck below the radar tally on narrow screens so it never crowds the heading or altitude tapes
+    const column = this.rightColumn(s);
+    const rightBound = column.left - 14 * s;
+    // Tuck below the radar's plate on narrow screens so it never crowds the heading or altitude tapes
     const narrow = this.w / 2 + 195 * s > rightBound - w;
-    const x = narrow ? this.w - 22 * s - w : rightBound - w;
-    const y = narrow ? 256 * s : 24 * s;
+    const x = narrow ? column.right - w : rightBound - w;
+    const y = narrow ? Math.max(this.stackBottom, 40 * s + 124 * s) + 8 * s : 24 * s;
     this.glass(g, x, y, w, h, s, true);
     const pad = 8 * s;
     const fps = this.fpsShown;
@@ -1054,7 +1098,8 @@ export class Hud {
   private drawBoss(g: CanvasRenderingContext2D, c: Combat, s: number): void {
     const b = c.boss;
     if (!b || b.falling) return;
-    const W = 300 * s;
+    // (centred, and narrowed if it would run into the radar's column)
+    const W = Math.max(160 * s, Math.min(300 * s, 2 * (this.rightColumn(s).left - 24 * s - this.w / 2)));
     const x0 = this.w / 2 - W / 2;
     const y = (this.bottomInset > 0 ? 150 : 104) * s;
     const hp = b.core.hp / b.core.maxHp;
@@ -1763,8 +1808,14 @@ export class Hud {
     });
   }
 
-  /** The pad out in the world: a marker on it with its range, while the suit's in the air. */
-  private drawPadMarker(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, s: number): void {
+  /**
+   * The pad out in the world: a marker on it with its range, while the suit's
+   * in the air. In a run it's the house as well: once it's been hurt (or
+   * while it's on alert) a ring round the diamond shows what's left of it,
+   * the pair take the house's tier colour, and a hit flashes them white and
+   * throws off a shock ring.
+   */
+  private drawPadMarker(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, c: Combat, s: number): void {
     const pad = this.pad;
     if (!pad || m.grounded) return;
     const d = Math.hypot(m.pos.x - pad.x, m.pos.z - pad.z);
@@ -1774,8 +1825,12 @@ export class Hud {
     if (!p) return;
     const a = THREE.MathUtils.smoothstep(d, 12, 30);
     const k = 6 * s;
+    const run = c.wave >= 0;
+    const hp = c.houseHp;
+    const ring = run && (hp < 0.999 || this.houseAlert > 0);
+    const color = !run ? CYAN : c.houseFlash > 0.5 ? WHITE : houseTone(hp);
     g.globalAlpha = this.alpha * a;
-    g.strokeStyle = CYAN;
+    g.strokeStyle = color;
     g.lineWidth = 1.2;
     g.beginPath();
     g.moveTo(p.x, p.y - k);
@@ -1784,8 +1839,41 @@ export class Hud {
     g.lineTo(p.x - k, p.y);
     g.closePath();
     g.stroke();
-    this.text(g, 'PAD', p.x, p.y - k - 8 * s, 7 * s, CYAN, 'center', JARVIS);
-    this.text(g, d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`, p.x, p.y + k + 9 * s, 9 * s, CYAN_DIM, 'center');
+    if (ring) {
+      // Integrity, clockwise from the top: what's left, and what the last hit took hanging on in white
+      const r = k + 5 * s;
+      const A0 = -Math.PI / 2;
+      this.crisp(g, () => {
+        g.lineWidth = 2 * s;
+        g.strokeStyle = CYAN_FAINT;
+        g.beginPath();
+        g.arc(p.x, p.y, r, 0, Math.PI * 2);
+        g.stroke();
+        if (this.houseGhost > hp + 0.002) {
+          g.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+          g.beginPath();
+          g.arc(p.x, p.y, r, A0 + Math.PI * 2 * hp, A0 + Math.PI * 2 * this.houseGhost);
+          g.stroke();
+        }
+        g.strokeStyle = color;
+        g.beginPath();
+        g.arc(p.x, p.y, r, A0, A0 + Math.PI * 2 * hp);
+        g.stroke();
+        if (this.housePing > 0) {
+          g.save();
+          g.globalAlpha *= this.housePing;
+          g.lineWidth = 1.5;
+          g.strokeStyle = hp < 0.3 ? RED : AMBER;
+          g.beginPath();
+          g.arc(p.x, p.y, r + (1 - this.housePing) * 22 * s, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+      });
+    }
+    const top = ring ? k + 13 * s : k + 8 * s;
+    this.text(g, ring ? `PAD · ${Math.ceil(hp * 100)}%` : 'PAD', p.x, p.y - top, 7 * s, ring ? color : CYAN, 'center', JARVIS);
+    this.text(g, d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`, p.x, p.y + top + 1 * s, 9 * s, CYAN_DIM, 'center');
     g.globalAlpha = this.alpha;
   }
 
@@ -3276,7 +3364,8 @@ export class Hud {
 
   private drawRadar(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, c: Combat, s: number): void {
     const R = 62 * s;
-    const x = this.w - 40 * s - R;
+    const col = this.rightColumn(s);
+    const x = col.right - col.width / 2;
     const y = 40 * s + R;
     const range = 7000;
     // The scope's glass, its rings, and a bezel ticked every 10°
@@ -3379,8 +3468,21 @@ export class Hud {
       if (this.pad) {
         const { px, py } = place(this.pad);
         const k = 4.5 * s;
-        g.strokeStyle = CYAN;
-        g.lineWidth = 1.2;
+        // Taking fire, it flashes the house's alarm colour and throws off a shock ring: one glance gives its bearing
+        const alert = c.wave >= 0 && this.houseAlert > 0;
+        const alarm = c.houseHp < 0.3 ? RED : AMBER;
+        if (alert && this.housePing > 0) {
+          g.save();
+          g.globalAlpha *= this.housePing;
+          g.strokeStyle = alarm;
+          g.lineWidth = 1.2;
+          g.beginPath();
+          g.arc(px, py, k + (1 - this.housePing) * 16 * s, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+        g.strokeStyle = !alert ? CYAN : c.houseFlash > 0.5 ? WHITE : Math.sin(this.time * 10) > 0 ? alarm : CYAN;
+        g.lineWidth = alert ? 1.8 : 1.2;
         g.beginPath();
         g.moveTo(px, py - k);
         g.lineTo(px + k, py);
@@ -3400,59 +3502,164 @@ export class Hud {
       g.lineTo(x - 4 * s, y + 4 * s);
       g.lineTo(x + 4 * s, y + 4 * s);
       g.fill();
+      // North on the rim (the scope turns with the heading), and the range it shows
+      const n = place(this._v2.set(m.pos.x, 0, m.pos.z - range * 2));
+      const na = Math.atan2(n.py - y, n.px - x);
+      g.strokeStyle = WHITE;
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(x + Math.cos(na) * (R - 3 * s), y + Math.sin(na) * (R - 3 * s));
+      g.lineTo(x + Math.cos(na) * (R + 7 * s), y + Math.sin(na) * (R + 7 * s));
+      g.stroke();
+      this.text(g, 'N', x + Math.cos(na) * (R - 10 * s), y + Math.sin(na) * (R - 10 * s), 7 * s, CYAN_LABEL, 'center', JARVIS);
     });
-    // The tally on a plate of glass, readable over cloud
-    g.save();
-    g.shadowBlur = 0;
-    const plate = g.createLinearGradient(0, y + R + 6 * s, 0, y + R + 64 * s);
-    plate.addColorStop(0, GLASS);
-    plate.addColorStop(1, 'rgba(2, 14, 24, 0)');
-    g.fillStyle = plate;
-    g.fillRect(x - R, y + R + 6 * s, 2 * R, 84 * s);
-    g.restore();
-    const room = 2 * R - 8 * s;
-    // A duel: the score in place of the wave's tally
+    this.text(g, `${range / 1000} KM`, x + R * 0.8, y + R * 0.94, 6.5 * s, CYAN_LABEL, 'left', MONO);
+    this.drawRadarStack(g, c, x, y + R + 12 * s, s);
+  }
+
+  /**
+   * The top-right column: the radar, and under it one plate of glass that
+   * holds, top to bottom, the house (once a run is going: it's what ends
+   * the run, so it comes first), a row of the wave / kills / hostiles, and
+   * the call for the next wave. A duel puts its score there instead. Laid
+   * out from what's showing, and where it ends is kept for whatever sits
+   * under it (the FPS meter on a narrow screen).
+   */
+  private drawRadarStack(g: CanvasRenderingContext2D, c: Combat, cx: number, top: number, s: number): void {
+    const { width: W } = this.rightColumn(s);
+    const x0 = cx - W / 2;
+    const pad = 10 * s;
+    const inner = W - 2 * pad;
     const duel = this.duel;
+    const run = c.wave >= 0;
+    const alive = c.hostiles.filter((h) => h.alive).length;
+    const due = c.autoWaveIn;
+    const prompt = !duel && !alive && c.waveReady;
+    const HOUSE_H = 40 * s;
+    const TALLY_H = 30 * s;
+    const DUEL_H = 48 * s;
+    const PROMPT_H = (due !== null ? 26 : 16) * s;
+    const H = (duel ? DUEL_H : (run ? HOUSE_H : 0) + TALLY_H + (prompt ? PROMPT_H : 0)) + 4 * s;
+    this.glass(g, x0, top, W, H, s, true);
+    this.stackBottom = top + H;
+    const pop = 1 + 0.45 * this.killPop * this.killPop;
     if (duel) {
-      this.text(g, `DUEL · ${duel.foe}`, x, y + R + 14 * s, 8 * s, RED, 'center', JARVIS, room);
+      this.text(g, `DUEL · ${duel.foe}`, x0 + pad, top + 11 * s, 8 * s, RED, 'left', JARVIS, inner);
       g.save();
-      const pop = 1 + 0.45 * this.killPop * this.killPop;
-      g.translate(x, y + R + 30 * s);
+      g.translate(cx, top + 27 * s);
       g.scale(pop, pop);
-      this.text(g, `YOU ${duel.me}  –  ${duel.them}`, 0, 0, 12 * s, this.killFlash > 0 ? WHITE : CYAN, 'center', MONO, room);
+      this.text(g, `YOU ${duel.me}  –  ${duel.them}`, 0, 0, 12 * s, this.killFlash > 0 ? WHITE : CYAN, 'center', MONO, inner);
       g.restore();
-      this.text(g, 'FIRST TO DOWN THE OTHER SCORES', x, y + R + 46 * s, 6 * s, CYAN_LABEL, 'center', JARVIS, room);
+      this.text(g, 'FIRST TO DOWN THE OTHER SCORES', cx, top + 42 * s, 6 * s, CYAN_LABEL, 'center', JARVIS, inner);
       return;
     }
-    // What's left of the house, once a run is going: a bar that whitens on a hit
-    if (c.wave >= 0) {
-      const hp = c.houseHp;
-      const col = c.houseFlash > 0.5 ? WHITE : hp < 0.3 ? RED : hp < 0.6 ? AMBER : CYAN;
-      const by = y + R + 70 * s;
-      const hot = hp < 0.3 && Math.sin(this.time * 8) > 0;
-      this.text(g, 'HOUSE', x - R + 4 * s, by, 8 * s, hot ? RED : CYAN_LABEL, 'left', JARVIS, R - 6 * s);
-      this.text(g, `${Math.ceil(hp * 100)}%`, x + R - 4 * s, by, 9 * s, col, 'right', MONO, R - 6 * s);
-      this.meterBar(g, x - R + 4 * s, by + 8 * s, 2 * R - 8 * s, 2.5 * s, hp, col);
+    let y = top;
+    if (run) {
+      this.drawHouseModule(g, c, x0, y, W, s);
+      y += HOUSE_H;
+      this.crisp(g, () => {
+        g.fillStyle = CYAN_FAINT;
+        g.fillRect(x0 + pad, y, inner, 1);
+      });
     }
-    this.text(g, c.wave >= 0 ? `WAVE ${c.wave + 1}` : 'FREE FLIGHT', x, y + R + 14 * s, 8 * s, CYAN_LABEL, 'center', JARVIS, room);
-    // The tally pops on a kill
-    g.save();
-    const pop = 1 + 0.45 * this.killPop * this.killPop;
-    g.translate(x, y + R + 28 * s);
-    g.scale(pop, pop);
-    this.text(g, `KILLS ${c.kills}`, 0, 0, 10 * s, this.killFlash > 0 ? WHITE : CYAN, 'center', MONO, room);
-    g.restore();
-    const alive = c.hostiles.filter((h) => h.alive).length;
-    if (alive) this.text(g, `HOSTILES ${alive}`, x, y + R + 42 * s, 10 * s, RED, 'center', MONO, room);
-    else if (c.waveReady) {
+    // Wave, kills, hostiles: three cells, a small label over each number
+    const cell = inner / 3;
+    const ly = y + 10 * s;
+    const vy = y + 22 * s;
+    const cells: Array<[string, string, string]> = [
+      run ? ['WAVE', `${c.wave + 1}`, CYAN] : ['FLIGHT', 'FREE', CYAN],
+      ['KILLS', `${c.kills}`, this.killFlash > 0 ? WHITE : CYAN],
+      ['HOSTILES', `${alive}`, alive ? RED : CYAN_DIM],
+    ];
+    cells.forEach(([label, value, color], i) => {
+      const mx = x0 + pad + cell * (i + 0.5);
+      this.text(g, label, mx, ly, 6.5 * s, CYAN_LABEL, 'center', JARVIS, cell - 4 * s);
+      g.save();
+      g.translate(mx, vy);
+      // (the kill count pops on a kill)
+      if (i === 1) g.scale(pop, pop);
+      this.text(g, value, 0, 0, 11 * s, color, 'center', MONO, cell - 4 * s);
+      g.restore();
+    });
+    y += TALLY_H;
+    if (prompt) {
       // A wave is on offer: a slow pulse, and the countdown once a run is going
+      this.crisp(g, () => {
+        g.fillStyle = CYAN_FAINT;
+        g.fillRect(x0 + pad, y, inner, 1);
+      });
       g.save();
       g.globalAlpha *= 0.55 + 0.45 * Math.sin(this.time * 3);
-      this.text(g, `${this.waveKey} — CALL WAVE ${c.wave + 2}`, x, y + R + 42 * s, 9 * s, AMBER, 'center', JARVIS, room);
+      this.text(g, `${this.waveKey} — CALL WAVE ${c.wave + 2}`, cx, y + 9 * s, 8.5 * s, AMBER, 'center', JARVIS, inner);
       g.restore();
-      const due = c.autoWaveIn;
-      if (due !== null) this.text(g, `INBOUND IN ${Math.ceil(due)}`, x, y + R + 56 * s, 9 * s, AMBER, 'center', JARVIS, room);
+      if (due !== null) this.text(g, `INBOUND IN ${Math.ceil(due)}`, cx, y + 20 * s, 8 * s, AMBER, 'center', JARVIS, inner);
     }
+  }
+
+  /**
+   * What's left of the house, once a run is going, at the top of the plate
+   * under the radar: a segmented bar notched where JARVIS calls the damage
+   * (75 / 50 / 25%), what the last salvo took hanging on it before it drains,
+   * the CIWS battery's pips, and a status line that goes from quiet to
+   * UNDER FIRE to a pulsing CRITICAL.
+   */
+  private drawHouseModule(g: CanvasRenderingContext2D, c: Combat, x0: number, y0: number, W: number, s: number): void {
+    const hp = c.houseHp;
+    const crit = hp < 0.3;
+    const tone = houseTone(hp);
+    const flash = c.houseFlash > 0.5;
+    const col = flash ? WHITE : tone;
+    const pulse = crit ? 0.55 + 0.45 * Math.sin(this.time * 8) : 1;
+    const pad = 10 * s;
+    const left = x0 + pad;
+    const bw = W - 2 * pad;
+    const ly = y0 + 10 * s;
+    this.text(g, 'MALIBU', left, ly, 8 * s, crit && Math.sin(this.time * 8) > 0 ? RED : CYAN_LABEL, 'left', JARVIS, bw * 0.45);
+    // The rooftop battery: a pip a mount, lit while it has rounds in the air
+    const mounts = c.houseCiws.activeTurretCount;
+    if (mounts > 0) {
+      const lw = g.measureText('MALIBU').width;
+      const firing = c.houseCiws.roundsInFlight > 0;
+      this.crisp(g, () => {
+        for (let i = 0; i < mounts; i++) {
+          g.fillStyle = firing ? (Math.sin(this.time * 18 + i * 2) > 0 ? WHITE : AMBER) : CYAN;
+          g.beginPath();
+          g.arc(left + lw + (6 + i * 6) * s, ly, 1.8 * s, 0, Math.PI * 2);
+          g.fill();
+        }
+      });
+    }
+    this.text(g, `${Math.ceil(hp * 100)}%`, x0 + W - pad, ly, 10 * s, col, 'right', MONO, bw * 0.4);
+    // The bar: track, the ghost of the last salvo, what's left, and the callout notches
+    const by = y0 + 17 * s;
+    const bh = 5.5 * s;
+    this.crisp(g, () => {
+      g.fillStyle = CYAN_FAINT;
+      g.fillRect(left, by, bw, bh);
+      if (this.houseGhost > hp + 0.002) {
+        g.fillStyle = `rgba(255, ${this.houseGhostHold > 0 ? 255 : 200}, ${this.houseGhostHold > 0 ? 255 : 120}, 0.8)`;
+        g.fillRect(left + bw * hp, by, bw * (this.houseGhost - hp), bh);
+      }
+      g.save();
+      g.globalAlpha *= pulse;
+      g.fillStyle = col;
+      g.fillRect(left, by, bw * hp, bh);
+      g.restore();
+      g.fillStyle = 'rgba(2, 14, 24, 0.85)';
+      for (const q of [0.25, 0.5, 0.75]) g.fillRect(left + bw * q - 0.75 * s, by, 1.5 * s, bh);
+      g.fillStyle = CYAN_DIM;
+      for (const q of [0.25, 0.5, 0.75]) g.fillRect(left + bw * q - 0.5 * s, by - 2.5 * s, 1 * s, 2 * s);
+    });
+    // Status: quiet, taking fire, or about to go
+    const sy = y0 + 31 * s;
+    if (crit) {
+      g.save();
+      g.globalAlpha *= pulse;
+      this.text(g, this.houseAlert > 0 ? 'CRITICAL · UNDER FIRE' : 'CRITICAL', left, sy, 7 * s, RED, 'left', JARVIS, bw);
+      g.restore();
+    } else if (this.houseAlert > 0 || c.houseUnderFire) {
+      if (Math.sin(this.time * 10) > -0.3) this.text(g, 'UNDER FIRE', left, sy, 7 * s, AMBER, 'left', JARVIS, bw);
+    } else this.text(g, mounts > 0 ? 'STRUCTURE · CIWS ONLINE' : 'STRUCTURE INTEGRITY', left, sy, 6.5 * s, CYAN_DIM, 'left', JARVIS, bw);
   }
 
   private drawWarnings(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, c: Combat, s: number): void {
@@ -3524,8 +3731,29 @@ export class Hud {
     // The other pilot has this suit painted: nothing in the air yet
     if (!threats.length && c.netTrackers.length && blink) this.text(g, 'MISSILE LOCK', cx, cy + 88 * s, 16 * s, RED, 'center', JARVIS);
     // The house being shelled: a callout and an amber caret toward each launcher doing it
-    if (c.houseUnderFire) {
-      if (blink) this.text(g, 'HOUSE UNDER FIRE', cx, cy - 88 * s, 13 * s, AMBER, 'center', JARVIS);
+    const hit = c.wave >= 0 && this.houseAlert > 0;
+    if (c.houseUnderFire || hit) {
+      const hp = c.houseHp;
+      const tone = hp < 0.3 ? RED : AMBER;
+      const label = hit ? `HOUSE UNDER FIRE · ${Math.ceil(hp * 100)}%` : 'HOUSE UNDER FIRE';
+      // The first second of a volley it holds steady on a strip of glass, so the shake has a reason; then it blinks
+      const fresh = hit && this.houseAlert > HOUSE_ALERT - 1.2;
+      if (fresh) {
+        g.save();
+        g.shadowBlur = 0;
+        const sw = 230 * s;
+        const grad = g.createLinearGradient(cx - sw / 2, 0, cx + sw / 2, 0);
+        grad.addColorStop(0, 'rgba(2, 14, 24, 0)');
+        grad.addColorStop(0.2, GLASS);
+        grad.addColorStop(0.8, GLASS);
+        grad.addColorStop(1, 'rgba(2, 14, 24, 0)');
+        g.fillStyle = grad;
+        g.fillRect(cx - sw / 2, cy - 99 * s, sw, 22 * s);
+        g.fillStyle = tone;
+        g.fillRect(cx - sw * 0.3, cy - 78 * s, sw * 0.6, 1 * s);
+        g.restore();
+      }
+      if (fresh || blink) this.text(g, label, cx, cy - 88 * s, 13 * s, hit ? tone : AMBER, 'center', JARVIS);
       for (const p of c.shellers()) {
         const rel = this._v.copy(p).applyMatrix4(cam.matrixWorldInverse);
         const ang = Math.atan2(-rel.y, rel.x);
@@ -3543,10 +3771,46 @@ export class Hud {
         g.restore();
       }
     }
+    // Hit while it's behind the suit (or off the screen): a chevron at the edge of the sight pointing home
+    if (hit && this.pad) this.drawHouseChevron(g, cam, m, c, cx, cy, s);
     if (m.pos.y > m.icingAlt && blink) this.text(g, 'ICE ON THE AIRFOILS', cx, cy - 64 * s, 11 * s, AMBER, 'center', JARVIS);
     // A jammer has the seekers: it can't be painted, so it has to be found and gunned
     if (c.jam > 0.15 && (blink || c.jam < 0.5)) this.text(g, c.jam > 0.6 ? 'SEEKERS JAMMED — GUN THE EMITTER' : 'JAMMING — LOCKS SLOWED', cx, cy - 110 * s, 10 * s, AMBER, 'center', JARVIS);
     if (c.down > 0 && !c.lost) this.text(g, 'POWER FAILURE — REBOOTING', cx, cy - 40 * s, 14 * s, RED, 'center', JARVIS);
+  }
+
+  /** The way home to a house under fire, when it isn't on the screen: a pulsing chevron out past the missile ring, with its range. */
+  private drawHouseChevron(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, c: Combat, cx: number, cy: number, s: number): void {
+    const pad = this.pad!;
+    const rel = this._v.copy(pad).applyMatrix4(cam.matrixWorldInverse);
+    const p = rel.z < 0 ? this.project(pad, cam) : null;
+    const M = 24 * s;
+    if (p && p.x > M && p.x < this.w - M && p.y > M && p.y < this.h - M) return;
+    // (straight behind, the screen-plane direction is unstable: lean it down)
+    const ang = Math.hypot(rel.x, rel.y) < 1e-3 ? Math.PI / 2 : Math.atan2(-rel.y, rel.x);
+    const R = 132 * s;
+    const tone = c.houseHp < 0.3 ? RED : AMBER;
+    const d = Math.hypot(m.pos.x - pad.x, m.pos.z - pad.z);
+    g.save();
+    g.globalAlpha *= (0.6 + 0.4 * Math.sin(this.time * 9)) * Math.min(1, this.houseAlert / 0.5);
+    g.save();
+    g.translate(cx + Math.cos(ang) * R, cy + Math.sin(ang) * R);
+    g.rotate(ang);
+    g.strokeStyle = c.houseFlash > 0.5 ? WHITE : tone;
+    g.lineWidth = 2.4;
+    for (const o of [0, 6 * s]) {
+      g.beginPath();
+      g.moveTo(-6 * s + o, -8 * s);
+      g.lineTo(4 * s + o, 0);
+      g.lineTo(-6 * s + o, 8 * s);
+      g.stroke();
+    }
+    g.restore();
+    const tx = cx + Math.cos(ang) * (R - 26 * s);
+    const ty = cy + Math.sin(ang) * (R - 26 * s);
+    this.text(g, 'HOUSE', tx, ty - 5 * s, 8 * s, tone, 'center', JARVIS);
+    this.text(g, d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1)} km`, tx, ty + 6 * s, 8 * s, CYAN_DIM, 'center');
+    g.restore();
   }
 
   private drawLines(g: CanvasRenderingContext2D, s: number): void {
@@ -3562,7 +3826,7 @@ export class Hud {
     const narrowDesktop = !top && openChannel < 260 * s;
     const x = this.w / 2;
     const maxW = top
-      ? Math.max(180 * s, Math.min(520 * s, this.w - 300 * s))
+      ? Math.max(180 * s, Math.min(520 * s, this.w - 300 * s, 2 * (this.rightColumn(s).left - 16 * s - this.w / 2) - 60 * s))
       : narrowDesktop
         ? Math.max(180 * s, Math.min(520 * s, this.w - 88 * s))
         : Math.min(580 * s, openChannel - 28 * s);
