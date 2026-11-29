@@ -3204,7 +3204,7 @@ export class Hud {
     this.text(g, 'REACTOR', px, y0 + 12 * s, 7.5 * s, CYAN_LABEL, 'left', JARVIS, (rx - px) * 0.45);
     g.save();
     g.globalAlpha *= pulse;
-    this.text(g, `${R.displayCode} · [4]`, rx, y0 + 12 * s, 9.5 * s, modeCol, 'right', JARVIS, (rx - px) * 0.52);
+    this.text(g, R.displayCode, rx, y0 + 12 * s, 9.5 * s, modeCol, 'right', JARVIS, (rx - px) * 0.52);
     g.restore();
 
     // 3-way live power allocation bars
