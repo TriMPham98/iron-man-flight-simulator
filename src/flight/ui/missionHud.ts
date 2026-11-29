@@ -33,6 +33,16 @@ const STYLES = /* css */ `
 .mh-root.mh-hidden { opacity: 0; visibility: hidden; transition: opacity 0.28s ease; }
 
 /* ── Top-left Objective Card & Pill State ── */
+/* The pill and card sit in the shared dock, outside the root, so they carry the palette themselves */
+.mh-pill,
+.mh-card {
+  --mh-cyan: #7ee8ff;
+  --mh-cyan-rgb: 126, 232, 255;
+  --mh-amber: #ffc46b;
+  --mh-red: #ff6256;
+  --mh-green: #64f5a8;
+  --mh-ink: #e8f6ff;
+}
 .mh-pill-dot {
   width: 6px;
   height: 6px;

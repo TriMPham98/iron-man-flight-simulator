@@ -32,6 +32,16 @@ const STYLES = /* css */ `
 }
 
 /* ── Top-left Uplink Pill State & Sub-chip ── */
+/* The pill and card sit in the shared dock, outside the root, so they carry the palette themselves */
+.mp-pill,
+.mp-chip-sub {
+  --mp-cyan: #7ee8ff;
+  --mp-cyan-rgb: 126, 232, 255;
+  --mp-amber: #ffc46b;
+  --mp-red: #ff6256;
+  --mp-green: #64f5a8;
+  --mp-ink: #e8f6ff;
+}
 .mp-dot {
   width: 6px;
   height: 6px;

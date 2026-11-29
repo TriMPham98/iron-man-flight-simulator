@@ -206,6 +206,8 @@ export class Hud {
   private refitText = '';
   private takeoffAlpha = 0;
   private freefallAlpha = 0;
+  private poundAlpha = 0;
+  private poundRange = 0;
   private promptAlpha = 0;
   private promptT = 0;
   private promptState: 'ready' | 'active' = 'ready';
@@ -606,6 +608,7 @@ export class Hud {
     this.drawAutoLand(g, dt, m, s);
     this.drawTakeoff(g, dt, s);
     this.drawFreefallPrompt(g, dt, m, combat, ground, s);
+    this.drawPoundPrompt(g, dt, m, combat, s);
     this.drawPoundLock(g, cam, m, combat, s);
     this.drawRefitHint(g, dt, s);
     this.drawLines(g, s);
@@ -2139,7 +2142,28 @@ export class Hud {
     });
   }
 
-  /** Ground-pound lock: a spinning bracket on the target Q would pound (white once driving in), and the range. */
+  /** Flying with a ground target marked: a Q key cap and GROUND POUND under the scope (the free-fall prompt covers it once falling). */
+  private drawPoundPrompt(g: CanvasRenderingContext2D, dt: number, m: FlightModel, c: Combat, s: number): void {
+    const t = c.poundLock;
+    const active = !!t && t.alive && !m.poundTarget && this.freefallAlpha < 0.01 && !this.autoLand && !this.takeoff;
+    if (active) this.poundRange = m.pos.distanceTo(t.pos);
+    this.poundAlpha += ((active ? 1 : 0) - this.poundAlpha) * (1 - Math.exp(-dt / (active ? 0.12 : 0.25)));
+    if (this.poundAlpha < 0.01) return;
+    this.keyPrompt(g, s, {
+      key: 'Q',
+      title: 'GROUND POUND',
+      sub: 'TARGET LOCKED',
+      readout: `${Math.round(this.poundRange)} M`,
+      accent: AMBER,
+      subColor: AMBER,
+      alpha: this.poundAlpha,
+      breathe: 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(this.time * 5)),
+      pop: 1,
+      scan: -1,
+    });
+  }
+
+  /** Ground-pound lock: a spinning bracket on the target Q would pound (white once driving in). */
   private drawPoundLock(g: CanvasRenderingContext2D, cam: THREE.Camera, m: FlightModel, c: Combat, s: number): void {
     const t = c.poundLock;
     if (!t || !t.alive) return;
@@ -2166,7 +2190,6 @@ export class Hud {
     g.fillStyle = WHITE;
     g.fillRect(p.x - 1.5 * s, p.y - 1.5 * s, 3 * s, 3 * s);
     g.restore();
-    this.text(g, driving ? `POUND · ${Math.round(range)} M` : `Q POUND · ${Math.round(range)} M`, p.x, p.y - r - 9 * s, 9 * s, col, 'center', JARVIS);
   }
 
   /**
