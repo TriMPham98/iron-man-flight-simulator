@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { HouseCiws } from "./houseCiws";
+import { HouseCiws, MOUNT_SCALE } from "./houseCiws";
 import { HOME_HEIGHT } from "../world/heightfield";
-import { structureTop } from "../world/house";
+import { structureTop, TOWERS } from "../world/house";
 import { toWorld } from "../world/houseCliff";
 describe("HouseCiws silo", () => {
   it("parked gun fits the opening at every lift height, and the hatch sits on the roof", () => {
@@ -25,10 +25,8 @@ describe("HouseCiws silo", () => {
     expect(Math.max(-b.min.x, b.max.x, -b.min.z, b.max.z)).toBeLessThan(
       2.0 - 0.1,
     );
-    for (const [u, v] of [
-      [94, 14],
-      [36, 10],
-    ])
+    // The rails and open doors (±4.2 × ±2.4 at full size) stand on the drum's top
+    for (const t of TOWERS)
       for (const [du, dv] of [
         [-4.2, -2.4],
         [4.2, -2.4],
@@ -36,8 +34,8 @@ describe("HouseCiws silo", () => {
         [-4.2, 2.4],
         [0, 0],
       ]) {
-        const w = toWorld(u + du, v + dv);
-        expect(structureTop(field, w.x, w.y) - HOME_HEIGHT).toBeCloseTo(9.3, 1);
+        const w = toWorld(t.x + du * MOUNT_SCALE, t.z + dv * MOUNT_SCALE);
+        expect(structureTop(field, w.x, w.y) - HOME_HEIGHT).toBeCloseTo(9.3 + t.h, 1);
       }
   });
 });

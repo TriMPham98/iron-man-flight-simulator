@@ -56,10 +56,14 @@ const Y2 = 9.3; // top of the upper roof
 const DRUM = new THREE.Vector2(60, 50.5);
 const LL = Outline.circle(DRUM.x, DRUM.y, 10.5, 72);
 const LL_FLOOR = -4.4;
-/** Rooftop drums. */
-const TOWERS = [
-  { x: 50, z: 12, r: 3.2, h: 3.3, slant: 0 },
-  { x: 67, z: 8, r: 2.5, h: 4.3, slant: 0.22 },
+/**
+ * Rooftop drums, one at each end of the upper roof: each carries a CIWS
+ * silo in its flat top (houseCiws.ts sites them here), so they're wide
+ * enough for the hatch and its door rails.
+ */
+export const TOWERS = [
+  { x: 86, z: 13, r: 3.9, h: 4.3, slant: 0 },
+  { x: 42, z: 14, r: 3.9, h: 3.3, slant: 0 },
 ];
 /** Pool wing: deck on a stone bastion. */
 const PD = Outline.smooth([[10, 26], [28, 23], [38, 29], [40, 42], [35, 53], [20, 55], [9, 51], [6, 38]]);
@@ -681,7 +685,7 @@ export function buildHouse(field?: Heightfield, drive?: DrivePath): { group: THR
     B.glass.add(new THREE.CylinderGeometry(t.r + 0.02, t.r + 0.02, 0.5, 40, 1, true).translate(t.x, Y2 + t.h - 0.9, t.z));
   }
   // Skylights on the upper roof
-  for (const [x, z] of [[58, 18], [80, 14], [40, 16]] as const) {
+  for (const [x, z] of [[54, 17], [64, 19], [74, 17]] as const) {
     B.metal.add(box(2.2, 0.25, 1.2, x, Y2 + 0.12, z), FRAME);
     B.glass.add(box(2.0, 0.05, 1.0, x, Y2 + 0.27, z));
   }

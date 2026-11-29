@@ -3,7 +3,7 @@ import type { Particles } from '../fx/particles';
 import type { Streaks } from '../fx/streaks';
 import type { EventBus } from '../sim/events';
 import { HOME_HEIGHT, type Heightfield } from '../world/heightfield';
-import { structureTop } from '../world/house';
+import { structureTop, TOWERS } from '../world/house';
 import { FRAME_YAW, toWorld } from '../world/houseCliff';
 import { segmentToCore } from './hitShape';
 import { box, chamfer, cyl, glowMaterial, merge, paint, slats } from './modelKit';
@@ -15,8 +15,8 @@ import type { Hostile } from './types';
  *
  * Phalanx-pattern close-in weapon systems built into the house's roofs:
  *  - Tier 0 (L0–L2): not fitted.
- *  - Tier 1 (L3–L4): 1 mount on the upper roof's east end, 650 m range.
- *  - Tier 2 (L5): a second mount on the west end (the pair covers the whole
+ *  - Tier 1 (L3–L4): 1 mount in the east rooftop drum, 650 m range.
+ *  - Tier 2 (L5): a second mount in the west drum (the pair covers the whole
  *    house, as a warship carries two), cyan perimeter rings, 900 m range,
  *    faster slew and a higher rate of fire.
  *
@@ -40,6 +40,9 @@ import type { Hostile } from './types';
 
 export const CIWS_L3_RANGE = 650;
 export const CIWS_L5_RANGE = 900;
+
+/** The whole mount (hatch, doors, gun) is built at this scale so its rails fit inside a drum's top. */
+export const MOUNT_SCALE = 0.75;
 
 /** Muzzle velocity (m/s), gravity, round life (s). */
 const ROUND_SPEED = 1100;
@@ -93,7 +96,7 @@ const OPEN_HALF = 2.0;
 const GUN_TOP = 4.8;
 const STOW_AFTER = 9;
 /** How far any part of a mount can reach from its site (m): doors on their rails, the stroke below, barrels at any angle. */
-const SITE_REACH = 7;
+const SITE_REACH = 7 * MOUNT_SCALE;
 /** Fire control watches out this far (m) to go to battle stations and cue. */
 const ALERT_RANGE = 6000;
 /** Target search period (s). */
@@ -103,11 +106,8 @@ const DETAIL_RANGE = 1600;
 const DRAW_RANGE = 5000;
 const POOL = 640;
 
-/** Mount sites in the house frame (x along the cliff, z out to sea): the upper roof's east end, then its west end. */
-const SITES: ReadonlyArray<readonly [number, number]> = [
-  [94, 14],
-  [36, 10],
-];
+/** Mount sites in the house frame (x along the cliff, z out to sea): the rooftop drums, east then west. */
+const SITES: ReadonlyArray<readonly [number, number]> = TOWERS.map((t) => [t.x, t.z] as const);
 
 // ── Geometry (built once) ──
 
@@ -360,6 +360,7 @@ export class HouseCiws {
       const root = new THREE.Object3D();
       root.position.set(w.x, y, w.y);
       root.rotation.y = FRAME_YAW;
+      root.scale.setScalar(MOUNT_SCALE);
       const doorL = new THREE.Object3D();
       const doorR = new THREE.Object3D();
       doorR.rotation.y = Math.PI;
@@ -380,7 +381,7 @@ export class HouseCiws {
       pitch.add(rotor, antenna);
       this.mounts.push({
         root, doorL, doorR, lift, yaw, pitch, rotor, antenna,
-        base: new THREE.Vector3(w.x, y + PED_H + PIVOT_Y, w.y),
+        base: new THREE.Vector3(w.x, y + (PED_H + PIVOT_Y) * MOUNT_SCALE, w.y),
         deploy: 0, idleT: 0, target: null, searchT: Math.random() * SEARCH_PERIOD, cue: null, cueT: 0,
         yawRate: 0, pitchRate: 0, lastYaw: 0, lastElev: 0, wantYaw: 0, wantElev: 0, haveAim: false, track: null, trackVel: new THREE.Vector3(), trackAcc: new THREE.Vector3(), spin: 0, heat: 0, burstT: 0, assessT: 0, roundAcc: 0, roundN: 0,
         soundT: 0, hitSoundT: 0, firing: false, delay: 0, stowing: false,
@@ -846,12 +847,12 @@ export class HouseCiws {
     const d = m.deploy;
     const crossed = (at: number) => (prev < at && d >= at) || (prev >= at && d < at);
     const hatch = this._s.copy(m.base);
-    hatch.y -= PED_H + PIVOT_Y;
+    hatch.y -= (PED_H + PIVOT_Y) * MOUNT_SCALE;
     if (prev === 0 && d > 0) events.emit('houseCiws', { at: hatch.clone(), text: 'deploy' });
     if (crossed(DOORS_AT)) {
       events.emit('houseCiws', { at: hatch.clone(), text: 'doors' });
       // The seals let go: a breath of vapour along the seam
-      if (d > prev) for (let k = -1; k <= 1; k++) particles.burst('vapor', this._c.copy(hatch).add(this._v.set(0, 0.3, k * 1.1).applyAxisAngle(this._up, FRAME_YAW)), 4, 2.5, this._up, 0.8, { scale: 1.6, life: 2.5 });
+      if (d > prev) for (let k = -1; k <= 1; k++) particles.burst('vapor', this._c.copy(hatch).add(this._v.set(0, 0.3, k * 1.1 * MOUNT_SCALE).applyAxisAngle(this._up, FRAME_YAW)), 4, 2.5, this._up, 0.8, { scale: 1.6, life: 2.5 });
     }
     if (d > prev && crossed(RISE_DONE)) events.emit('houseCiws', { at: m.base.clone(), text: 'lock' });
     if (d < prev && crossed(RISE_DONE - 0.01)) events.emit('houseCiws', { at: m.base.clone(), text: 'stow' });
