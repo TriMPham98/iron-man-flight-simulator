@@ -167,6 +167,8 @@ const POUND_ACC = 260;
 const POUND_PUSH_G = 0.5;
 /** How quick the body rolls its back onto a pound's pull (rad/s). */
 const POUND_ROLL_RATE = 4.5;
+/** How quickly a pound's aim slides onto a moved target's new point (s): a glide, not a twitch. */
+const POUND_RETARGET_TAU = 0.25;
 /** Gives up a pound that hasn't hit in this long (s). */
 const POUND_TIMEOUT = 14;
 /** Palm jets braking (X) against the travel (m/s²). */
@@ -466,6 +468,8 @@ export class FlightModel {
   /** The hero landing this step was a ground pound's. */
   poundHit = false;
   private readonly poundAt = new THREE.Vector3();
+  /** Where a moving target's pound wants to end up: {@link poundAt} eases onto it. */
+  private readonly poundGoal = new THREE.Vector3();
   private readonly _qId = new THREE.Quaternion();
   private readonly poundIn: FlightInput = EMPTY_INPUT();
   private poundSpeed = 0;
@@ -549,10 +553,21 @@ export class FlightModel {
   startPound(at: THREE.Vector3): void {
     if (this.grounded) return;
     this.poundTarget = this.poundAt.copy(at);
+    this.poundGoal.copy(at);
     this.poundSpeed = clamp(this.speed, POUND_SPEED_MIN, POUND_SPEED_MAX);
     this.poundT = 0;
     this.poundPull.set(0, 0, 0);
     this.poundRollDir = 0;
+  }
+
+  /** Move a pound in progress onto a new point (a target that's moved): the aim eases onto it; the run's speed and timer carry on. */
+  retargetPound(at: THREE.Vector3): void {
+    if (this.poundTarget) this.poundGoal.copy(at);
+  }
+
+  /** How fast the pound in progress drives in (m/s). */
+  get poundRate(): number {
+    return this.poundSpeed;
   }
 
   cancelPound(): void {
@@ -699,7 +714,10 @@ export class FlightModel {
     if (!input.boost) this.boostLatch = false;
     if (this.poundTarget && ((this.poundT += dt) > POUND_TIMEOUT || this.power < 0.5)) this.poundTarget = null;
     const pound = this.poundTarget;
-    if (pound) input = this.poundInput(pound);
+    if (pound) {
+      pound.lerp(this.poundGoal, approach(dt, POUND_RETARGET_TAU));
+      input = this.poundInput(pound);
+    }
     const falling = Boolean(input.freefall) && this.power > 0.5;
     this.freefall += ((falling ? 1 : 0) - this.freefall) * approach(dt, falling ? 0.25 : 0.4);
     const dive = falling ? clamp(-input.vertical, 0, 1) : 0;

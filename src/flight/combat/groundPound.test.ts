@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { EMPTY_INPUT, FlightModel, type GroundProbe } from '../sim/flightModel';
-import { pickPoundTarget } from './groundPound';
+import { pickPoundTarget, poundLead } from './groundPound';
 import type { Hostile, HostileKind } from './types';
 
 const flat: GroundProbe = {
@@ -97,5 +97,56 @@ describe('ground pound', () => {
     const a = target('sam', 0, 300);
     const b = target('sam', 0, 500);
     expect(pickPoundTarget(pos, new THREE.Vector3(0, -0.5, 1).normalize(), [b, a], flat, a)).toBe(a);
+  });
+
+  it.each([
+    ['crossing', 25, 0],
+    ['running away', 0, 30],
+    ['coming at it', 0, -30],
+  ])('keeps steering onto a moving target and lands on it: %s', (_name, vx, vz) => {
+    const m = new FlightModel(flat);
+    m.pos.set(0, 400, 0);
+    m.grounded = false;
+    m.airT = 5;
+    m.vel.set(0, 0, 150);
+    m.flightness = 1;
+    m.speedCmd = 150;
+    m.posture = Math.PI / 2;
+    const tank = target('sam', 0, 500);
+    tank.vel.set(vx, 0, vz);
+    const input = EMPTY_INPUT();
+    input.aim.set(0, 0, 1);
+    const at = new THREE.Vector3();
+    const surface = () => 0;
+    m.startPound(poundLead(m.pos, Math.max(m.speed, 190), tank.pos, tank.vel, surface, at));
+    let hit = false;
+    // (a target's vel is a frame-to-frame difference: noisy)
+    const noisy = tank.vel.clone();
+    // How much the path's turn changes step to step: a glide onto the lead, not a twitch
+    let jerk = 0;
+    let steps = 0;
+    let frame = 0;
+    const before = new THREE.Vector3();
+    let turn: THREE.Vector3 | null = null;
+    for (let t = 0; t < 10 && m.contact === 'none'; t += 1 / 120) {
+      tank.pos.addScaledVector(tank.vel, 1 / 120);
+      // (retargeted once a 30 fps frame, smoothed as the game does)
+      if (++frame % 4 === 0) {
+        noisy.lerp(tank.vel.clone().addScaledVector(new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5), 8), 1 - Math.exp(-1 / 30 / 0.35));
+        m.retargetPound(poundLead(m.pos, m.poundRate, tank.pos, noisy, surface, at));
+      }
+      before.copy(m.vel);
+      m.step(1 / 120, input);
+      hit = m.poundHit;
+      const dv = m.vel.clone().sub(before);
+      if (turn && t > 1 && m.poundTarget) {
+        jerk += dv.distanceTo(turn);
+        steps++;
+      }
+      turn = dv;
+    }
+    expect(hit).toBe(true);
+    expect(jerk / steps).toBeLessThan(0.007); // (unsmoothed, the old way, ~0.04–0.08)
+    expect(Math.hypot(m.pos.x - tank.pos.x, m.pos.z - tank.pos.z)).toBeLessThan(6);
   });
 });

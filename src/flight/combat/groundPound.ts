@@ -22,6 +22,29 @@ export interface PoundSurface {
   isWater(x: number, z: number): boolean;
 }
 
+/**
+ * Where to drive a pound in at a target that's moving: the ground under
+ * where it'll be by the time the suit gets there (closing at speed, the
+ * target going at vel), refined a few times as the lead shifts the distance.
+ */
+export function poundLead(
+  pos: THREE.Vector3,
+  speed: number,
+  at: THREE.Vector3,
+  vel: THREE.Vector3,
+  surface: (x: number, z: number) => number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  out.copy(at);
+  const v = Math.max(1, speed);
+  for (let k = 0; k < 3; k++) {
+    const t = Math.min(6, pos.distanceTo(out) / v);
+    out.copy(at).addScaledVector(vel, t);
+  }
+  out.y = surface(out.x, out.z);
+  return out;
+}
+
 /** How far off a pound it is (rad): the angle off the look, or off straight down, whichever's less. */
 function poundOff(pos: THREE.Vector3, aim: THREE.Vector3, h: Hostile): number {
   const dx = h.pos.x - pos.x;

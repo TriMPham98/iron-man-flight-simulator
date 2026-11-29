@@ -13,12 +13,12 @@ import { hazeAll } from '../render/haze';
 import { createEyeClip, eyeClipAll } from '../render/eyeClip';
 import type { World } from '../world/world';
 import { CameraRig } from './cameraRig';
-import { EMPTY_INPUT, FlightModel, type FlightInput } from './flightModel';
+import { EMPTY_INPUT, FlightModel, POUND_SPEED_MIN, type FlightInput } from './flightModel';
 import { groundProbe } from './ground';
 import type { Controls } from './input';
 import { SuitDriver } from './suitDriver';
 import { Combat } from '../combat/combat';
-import { pickPoundTarget } from '../combat/groundPound';
+import { pickPoundTarget, poundLead } from '../combat/groundPound';
 import type { SuitVariant } from '../net/protocol';
 import type { WarMachinePack } from '../net/suitVisuals';
 import { EventBus } from './events';
@@ -75,6 +75,9 @@ export class Game {
   /** The helmet view's cut-away round the head (see eyeClip.ts). */
   private readonly eyeClip = createEyeClip();
   private readonly _aim = new THREE.Vector3();
+  private readonly _poundAt = new THREE.Vector3();
+  /** The pound target's velocity, smoothed: its own is a frame-to-frame difference, and the lead multiplies its jitter by seconds. */
+  private readonly poundVel = new THREE.Vector3();
   private controls: Controls | null = null;
   /** The pilot has the stick (set by the app each frame): E / Q in flight glide along the path rather than climb / fall. */
   pilotGlide = false;
@@ -244,9 +247,8 @@ export class Game {
       // (the second tap of a 2×Q, already pounding, doesn't also drop it into a fall)
       const lock = this.combat.poundLock;
       if (c.pressed.has('KeyQ') && lock && !m.poundTarget) {
-        const at = lock.pos.clone();
-        at.y = this.ground.surface(at.x, at.z);
-        m.startPound(at);
+        this.poundVel.copy(lock.vel);
+        m.startPound(poundLead(m.pos, Math.max(m.speed, POUND_SPEED_MIN), lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), new THREE.Vector3()));
         this.freefall = false;
         this.events.emit('groundPound', { at: m.pos, value: 0 });
       } else if (c.freefallToggle && !m.poundTarget) {
@@ -519,8 +521,14 @@ export class Game {
     const c = this.combat;
     const prev = c.poundLock;
     let lock: typeof prev = null;
-    if (m.poundTarget) lock = prev && prev.alive ? prev : null;
-    else if (!m.grounded && !this.autoLand && c.down <= 0 && !c.lost && m.immersion < 0.3) {
+    if (m.poundTarget) {
+      lock = prev && prev.alive ? prev : null;
+      // (the target's moving: steer onto where it'll be, not where it was)
+      if (lock) {
+        this.poundVel.lerp(lock.vel, 1 - Math.exp(-this.frameDt / 0.35));
+        m.retargetPound(poundLead(m.pos, m.poundRate, lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), this._poundAt));
+      }
+    } else if (!m.grounded && !this.autoLand && c.down <= 0 && !c.lost && m.immersion < 0.3) {
       lock = pickPoundTarget(m.pos, this.rig.aim(this._aim), c.hostiles, this.ground, prev);
     }
     if (lock && lock !== prev) this.events.emit('lockTick', { at: lock.pos, value: 1 });
