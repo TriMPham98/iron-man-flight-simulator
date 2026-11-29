@@ -37,6 +37,33 @@ const CYAN_LABEL = 'rgba(150, 236, 255, 0.66)';
 const WHITE = 'rgba(235, 250, 255, 0.95)';
 const AMBER = 'rgba(255, 184, 77, 0.95)';
 const RED = 'rgba(255, 70, 60, 0.95)';
+/** How long the ground-pound prompt spends solving the dive before it reads as flown (s). */
+const POUND_SOLVE = 0.5;
+const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+/** The first `p` (0–1) of a line, typed out. */
+function typeOut(str: string, p: number): string {
+  return str.slice(0, Math.ceil(str.length * Math.min(1, Math.max(0, p))));
+}
+
+/** A line resolving left to right out of scrambled glyphs as `p` runs 0 → 1 (spaces and marks stay put). */
+function decode(str: string, p: number, time: number): string {
+  if (p >= 1) return str;
+  const done = Math.floor(str.length * Math.max(0, p));
+  const tick = Math.floor(time * 30);
+  let out = str.slice(0, done);
+  for (let i = done; i < str.length; i++) {
+    const ch = str[i];
+    out += /[A-Z0-9]/.test(ch) ? GLYPHS[(i * 7 + tick * 13) % GLYPHS.length] : ch;
+  }
+  return out;
+}
+
+/** A number's digits spinning (same length), for a readout still being worked out. */
+function spin(digits: string, time: number): string {
+  const tick = Math.floor(time * 30);
+  return digits.replace(/\d/g, (_, i: number) => String((tick * 7 + i * 3) % 10));
+}
 const MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
 const JARVIS = 'Michroma, "Eurostile", sans-serif';
 /** m/s → knots. */
@@ -218,6 +245,13 @@ export class Hud {
   private freefallAlpha = 0;
   private poundAlpha = 0;
   private poundRange = 0;
+  /** The pound prompt's panel width as last drawn (CSS px), so the trajectory prompt can grow out of it. */
+  private poundW = 0;
+  /** Seconds since the pound engaged (its trajectory being solved, then flown), and whether it was engaged last frame. */
+  private poundT = 0;
+  private pounding = false;
+  /** The free-fall prompt's panel width, eased so it reshapes rather than jumps between lines. */
+  private freefallW = 0;
   private promptAlpha = 0;
   private promptT = 0;
   private promptState: 'ready' | 'active' = 'ready';
@@ -2209,24 +2243,72 @@ export class Hud {
     ground: GroundProbe,
     s: number,
   ): void {
-    const active = !m.grounded && (m.freefall > 0.35 || m.poundTarget !== null) && !this.autoLand && !this.takeoff && !c.lost && c.down <= 0;
+    const pounding = m.poundTarget !== null;
+    const active = !m.grounded && (m.freefall > 0.35 || pounding) && !this.autoLand && !this.takeoff && !c.lost && c.down <= 0;
+    const shown = this.freefallAlpha >= 0.01;
+    if (pounding && !this.pounding) {
+      // Q pressed: this panel takes over from the pound prompt where it stands
+      // (same alpha, same width) instead of fading in on top of it
+      this.poundT = 0;
+      if (this.poundAlpha > 0.01) {
+        if (!shown) this.freefallW = this.poundW;
+        this.freefallAlpha = Math.max(this.freefallAlpha, this.poundAlpha);
+        this.poundAlpha = 0;
+      }
+    }
+    this.pounding = pounding;
+    if (pounding) this.poundT += dt;
+    if (active && !shown && this.freefallAlpha < 0.01) this.freefallW = 0;
     this.freefallAlpha += ((active ? 1 : 0) - this.freefallAlpha) * (1 - Math.exp(-dt / (active ? 0.12 : 0.22)));
     if (this.freefallAlpha < 0.01) return;
     const ra = Math.max(0, m.pos.y - m.hipHeight() - ground.surface(m.pos.x, m.pos.z));
     const low = ra < 120 && m.vel.y < -25;
-    const accent = low ? RED : AMBER;
     const padConnected = [...(navigator.getGamepads?.() ?? [])].some((p) => p && p.connected);
+    const key = padConnected ? 'E · Ⓐ' : 'E';
+    let title = m.fallTuck > 0.35 ? 'FREE FALL · DIVE' : 'FREE FALL';
+    let sub = low ? 'E TO CATCH · PULL UP' : c.poundLock ? 'E CATCH · Q POUND' : 'E CATCH · Q DIVE · 2×Q HOVER';
+    let subFit = sub;
+    let readout = `▼ ${Math.max(0, Math.round(-m.vel.y))} M/S`;
+    let accent = low ? RED : AMBER;
+    let subColor = low ? RED : CYAN_DIM;
+    let breathe = low ? 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(this.time * 12)) : 0.72 + 0.28 * Math.sin(this.time * 4.5);
+    let pop = 1;
+    let scan = -1;
+    let flash = 0;
+    if (pounding) {
+      // Solving the dive: the line types out over a scan sweep while the
+      // readout spins, then settles into the speed and the abort key
+      const t = this.poundT;
+      const solving = t < POUND_SOLVE;
+      title = 'GROUND POUND';
+      const solveLine = 'SOLVING TRAJECTORY' + '.'.repeat(1 + (Math.floor(t * 10) % 3));
+      const flyLine = 'AUTO TRAJECTORY · E ABORT';
+      subFit = flyLine;
+      sub = solving ? typeOut(solveLine, t / (POUND_SOLVE * 0.55)) : decode(flyLine, (t - POUND_SOLVE) / 0.3, this.time);
+      readout = solving ? `▼ ${spin(String(Math.round(m.speed)), this.time)} M/S` : `▼ ${Math.round(m.speed)} M/S`;
+      accent = AMBER;
+      subColor = solving ? AMBER : CYAN_DIM;
+      breathe = solving ? 1 : breathe;
+      pop = 1 + 0.12 * Math.exp(-t * 10) * Math.cos(t * 26);
+      scan = solving ? t / POUND_SOLVE : -1;
+      // A flash on engaging, and a smaller one as the solution locks
+      flash = Math.max(Math.exp(-t * 9), solving ? 0 : 0.6 * Math.exp(-(t - POUND_SOLVE) * 9));
+    }
+    const fit = this.keyPromptWidth(g, s, key, title, subFit, readout);
+    this.freefallW = this.freefallW > 0 ? this.freefallW + (fit - this.freefallW) * (1 - Math.exp(-dt / 0.09)) : fit;
     this.keyPrompt(g, s, {
-      key: padConnected ? 'E · Ⓐ' : 'E',
-      title: m.poundTarget ? 'GROUND POUND' : m.fallTuck > 0.35 ? 'FREE FALL · DIVE' : 'FREE FALL',
-      sub: m.poundTarget ? 'AUTO TRAJECTORY · E ABORT' : low ? 'E TO CATCH · PULL UP' : c.poundLock ? 'E CATCH · Q POUND' : 'E CATCH · Q DIVE · 2×Q HOVER',
-      readout: m.poundTarget ? `▼ ${Math.round(m.speed)} M/S` : `▼ ${Math.max(0, Math.round(-m.vel.y))} M/S`,
+      key,
+      title,
+      sub,
+      readout,
       accent,
-      subColor: low ? RED : CYAN_DIM,
+      subColor,
       alpha: this.freefallAlpha,
-      breathe: low ? 0.5 + 0.5 * (0.5 + 0.5 * Math.sin(this.time * 12)) : 0.72 + 0.28 * Math.sin(this.time * 4.5),
-      pop: 1,
-      scan: -1,
+      breathe,
+      pop,
+      scan,
+      flash,
+      width: this.freefallW,
     });
   }
 
@@ -2237,7 +2319,7 @@ export class Hud {
     if (active) this.poundRange = m.pos.distanceTo(t.pos);
     this.poundAlpha += ((active ? 1 : 0) - this.poundAlpha) * (1 - Math.exp(-dt / (active ? 0.12 : 0.25)));
     if (this.poundAlpha < 0.01) return;
-    this.keyPrompt(g, s, {
+    this.poundW = this.keyPrompt(g, s, {
       key: 'Q',
       title: 'GROUND POUND',
       sub: 'TARGET LOCKED',
@@ -2288,8 +2370,23 @@ export class Hud {
   private keyPrompt(
     g: CanvasRenderingContext2D,
     s: number,
-    o: { key: string; title: string; sub: string; readout?: string; accent: string; subColor: string; alpha: number; breathe: number; pop: number; scan: number },
-  ): void {
+    o: {
+      key: string;
+      title: string;
+      sub: string;
+      readout?: string;
+      accent: string;
+      subColor: string;
+      alpha: number;
+      breathe: number;
+      pop: number;
+      scan: number;
+      /** A white flash over the frame and key cap (0–1). */
+      flash?: number;
+      /** The panel's width, when the caller eases it (defaults to what fits). */
+      width?: number;
+    },
+  ): number {
     const ts = this.textScale;
     const width = (str: string, size: number, font: string) => {
       g.font = `${font === JARVIS ? 400 : 500} ${size * ts}px ${font}`;
@@ -2298,8 +2395,7 @@ export class Hud {
     const pad = 10 * s;
     const keyW = Math.max(18 * s, width(o.key, 10 * s, MONO) + 12 * s);
     const keyH = Math.max(20 * s, 14 * s * ts);
-    const textW = Math.max(width(o.title, 10 * s, JARVIS) + (o.readout ? width(o.readout, 9 * s, MONO) + 14 * s : 0), width(o.sub, 6.5 * s, JARVIS));
-    const W = pad + keyW + 10 * s + textW + pad;
+    const W = o.width ?? this.keyPromptWidth(g, s, o.key, o.title, o.sub, o.readout);
     const H = Math.max(34 * s, keyH + 14 * s, (10 + 6.5) * s * ts + 17 * s);
     const x0 = -W / 2;
     const y0 = -H / 2;
@@ -2353,8 +2449,32 @@ export class Hud {
     this.text(g, o.title, tx, titleY, 10 * s, WHITE, 'left', JARVIS);
     if (o.readout) this.text(g, o.readout, x0 + W - pad, titleY, 9 * s, o.accent, 'right');
     this.text(g, o.sub, tx, subY, 6.5 * s, o.subColor, 'left', JARVIS);
+    if (o.flash && o.flash > 0.01) {
+      g.globalAlpha = a * o.flash;
+      g.fillStyle = 'rgba(255, 236, 200, 0.22)';
+      g.fillRect(x0, y0, W, H);
+      g.fillStyle = 'rgba(255, 236, 200, 0.5)';
+      g.fillRect(kx, -keyH / 2, keyW, keyH);
+      g.strokeStyle = WHITE;
+      g.lineWidth = 1.6;
+      g.strokeRect(x0, y0, W, H);
+    }
     g.restore();
     g.globalAlpha = this.alpha;
+    return W;
+  }
+
+  /** The width a key prompt's panel needs to hold its key, title, readout and line of detail. */
+  private keyPromptWidth(g: CanvasRenderingContext2D, s: number, key: string, title: string, sub: string, readout?: string): number {
+    const ts = this.textScale;
+    const width = (str: string, size: number, font: string) => {
+      g.font = `${font === JARVIS ? 400 : 500} ${size * ts}px ${font}`;
+      return g.measureText(str).width;
+    };
+    const pad = 10 * s;
+    const keyW = Math.max(18 * s, width(key, 10 * s, MONO) + 12 * s);
+    const textW = Math.max(width(title, 10 * s, JARVIS) + (readout ? width(readout, 9 * s, MONO) + 14 * s : 0), width(sub, 6.5 * s, JARVIS));
+    return pad + keyW + 10 * s + textW + pad;
   }
 
   /** Under the take-off prompt: the key to the R&D refit and the points to spend (or, between waves, the call home to it). */
