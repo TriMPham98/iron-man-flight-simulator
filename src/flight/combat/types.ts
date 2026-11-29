@@ -1,12 +1,12 @@
 import type * as THREE from 'three';
 
-export type HostileKind = 'drone' | 'interceptor' | 'bomber' | 'jammer' | 'sam' | 'ship' | 'boss' | 'hammer';
+export type HostileKind = 'drone' | 'interceptor' | 'bomber' | 'jammer' | 'sam' | 'ship' | 'boss' | 'hammer' | 'tank';
 
 /** Kinds that fly (the HUD paints them red; the rest are amber). */
 export const isAircraft = (k: HostileKind): boolean => k === 'drone' || k === 'interceptor' || k === 'bomber' || k === 'jammer' || k === 'hammer';
 
 /** Kinds that sit on the ground or the sea (the hills can hide them from a seeker). */
-export const isGroundTarget = (k: HostileKind): boolean => k === 'sam' || k === 'ship';
+export const isGroundTarget = (k: HostileKind): boolean => k === 'sam' || k === 'ship' || k === 'tank';
 
 /** Anything the suit can lock, shoot and blow up. */
 export interface Hostile {
@@ -26,6 +26,8 @@ export interface Hostile {
   readonly noLock?: boolean;
   /** A hit barely scratches it right now (a shielded core, an armed ship's belt). */
   readonly hardened?: boolean;
+  /** Where a ground pound on it drives in, when not its centre (the ground under a tall one). */
+  readonly poundAt?: THREE.Vector3;
   hp: number;
   readonly maxHp: number;
   alive: boolean;

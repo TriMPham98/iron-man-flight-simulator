@@ -20,6 +20,7 @@ import { POUND_SLAM_SCALE, PhysicsWeapons } from './physicsWeapons';
 import { PlayerWeapons } from './playerWeapons';
 import { HammerDrone } from './hammerDrone';
 import { SamSite, samSites } from './sams';
+import { SiegeTank, type TankPart } from './siegeTank';
 import type { Hostile, HouseTarget, PlayerTarget } from './types';
 import { STOCK_SPEC, type SuitSpec } from '../sim/upgrades';
 import { ReactorPower } from '../sim/reactorPower';
@@ -38,11 +39,12 @@ import { hazeAll } from '../render/haze';
  * wave earns it back). With that spent the suit is lost:
  * it stays down until the pilot redeploys, back to wave one on the pad.
  * Later waves bring faster and stranger aircraft (see ./drones), and every
- * tenth-odd one the dreadnought (./dreadnought).
+ * tenth-odd one the dreadnought (./dreadnought); from the ninth, now and
+ * then, a siege tank grinds in over the hills (./siegeTank).
  *
  * The house is the other thing to lose. With the suit out of their sight the
- * SAMs shell it, bombers fly runs on it and the dreadnought's cannon is laid
- * on nothing else; every round that lands takes a piece of it
+ * SAMs shell it, bombers fly runs on it, and the dreadnought's cannon and the
+ * siege tank's gun are laid on nothing else; every round that lands takes a piece of it
  * ({@link Combat.houseHp}), a cleared wave puts a little back, and R&D spent
  * on the pad the rest. JARVIS runs from the house: when it goes, the suit
  * goes dark with it and the run is over.
@@ -123,6 +125,8 @@ export class Combat {
   boss: Dreadnought | null = null;
   /** The supersonic hammer powered-armour ace, while there is one. */
   hammer: HammerDrone | null = null;
+  /** The siege tank, while there is one (its wreck too, until it burns out). */
+  tank: SiegeTank | null = null;
   readonly hostiles: Hostile[] = [];
   /** The ground target Q would pound, or the one being pounded (set by Game each frame). */
   poundLock: Hostile | null = null;
@@ -344,6 +348,8 @@ export class Combat {
     for (const f of this.ships) this.group.remove(f.mesh);
     if (this.boss) this.group.remove(this.boss.mesh);
     this.boss = null;
+    if (this.tank) this.group.remove(this.tank.mesh);
+    this.tank = null;
     if (this.hammer) {
       this.hammer.disposeFlares(this.group);
       this.group.remove(this.hammer.mesh);
@@ -390,8 +396,20 @@ export class Combat {
     return b;
   }
 
-  /** Take one enemy (a drone, SAM, frigate, the dreadnought or the hammer) out of the fight without a kill: gone on the host. */
-  removeBody(body: Drone | SamSite | Frigate | Dreadnought | HammerDrone): void {
+  /** The siege tank, in over the hills from inland toward the house (one at a time). */
+  spawnTank(): SiegeTank {
+    if (this.tank && !this.tank.dead) return this.tank;
+    if (this.tank) this.group.remove(this.tank.mesh);
+    const k = new SiegeTank(this.field, HOME);
+    this.tank = k;
+    this.hostiles.push(...k.parts);
+    hazeAll(k.mesh, this.hazeUniforms);
+    this.group.add(k.mesh);
+    return k;
+  }
+
+  /** Take one enemy (a drone, SAM, frigate, the dreadnought, the tank or the hammer) out of the fight without a kill: gone on the host. */
+  removeBody(body: Drone | SamSite | Frigate | Dreadnought | SiegeTank | HammerDrone): void {
     const drop = (h: Hostile) => {
       const i = this.hostiles.indexOf(h);
       if (i >= 0) this.hostiles.splice(i, 1);
@@ -406,6 +424,9 @@ export class Combat {
       body.parts.forEach(drop);
     } else if (body instanceof Dreadnought) {
       if (this.boss === body) this.boss = null;
+      body.parts.forEach(drop);
+    } else if (body instanceof SiegeTank) {
+      if (this.tank === body) this.tank = null;
       body.parts.forEach(drop);
     } else if (body instanceof HammerDrone) {
       body.disposeFlares(this.group);
@@ -504,6 +525,7 @@ export class Combat {
     if (w.frigate) this.spawnFrigate();
     if (w.boss) this.spawnBoss();
     if (w.hammer) this.spawnHammer();
+    if (w.tank) this.spawnTank();
     // From inland, over the ridges, 2.6–3.5 km out (a few seconds' dash, not half a minute's wait)
     const base = Math.atan2(-1, 0.2) + (Math.random() - 0.5) * 1.2;
     const flight: DroneType[] = [
@@ -653,6 +675,11 @@ export class Combat {
         }
       }
     }
+    if (this.tank) {
+      this.tank.update(dt, t, this.targetFor(this.tank.pos), this.model.pos, this.guns.rounds, this.missiles, this.particles, this.explosions, this.events, this.house);
+      // (a pound goes through the steel to the ground under it: the slam is the hit)
+      if (!this.model.poundTarget) this.tank.collide(this.model.pos, this.model.vel);
+    }
     if (this.hammer) {
       this.hammer.update(dt, t, this.targetFor(this.hammer.pos), this.ground, this.missiles, this.particles, this.streaks, this.explosions, this.events, this.group);
     }
@@ -701,6 +728,7 @@ export class Combat {
         this.counted.add(h.id);
         // (what was still on the dreadnought when it fell isn't a kill of its own)
         if (h.kind === 'boss' && (h as BossPart).scuttled) continue;
+        if (h.kind === 'tank' && (h as TankPart).scuttled) continue;
         this.kills++;
         this.events.emit('destroyed', { at: h.pos, text: h.kind });
         if (h.kind === 'sam') {
@@ -722,6 +750,11 @@ export class Combat {
           if ((part.role === 'core' || part.role === 'engine') && this.model.pos.distanceTo(part.pos) < 550) {
             this.reactor.feedOvercharge(part.role === 'core' ? 0.65 : 0.2, 'bossExplosion', part.pos);
           }
+        } else if (h.kind === 'tank') {
+          const part = h as TankPart;
+          part.owner.partDestroyed(part, this.explosions, this.events);
+          hazeAll(part.owner.mesh, this.hazeUniforms);
+          if (part.role === 'engine' && this.model.pos.distanceTo(part.pos) < 550) this.reactor.feedOvercharge(0.25, 'bossExplosion', part.pos);
         } else if (h.kind === 'hammer') {
           (h as HammerDrone).onDestroyed(this.explosions, this.events);
           this.reactor.feedOvercharge(0.5, 'hammerDefeated', h.pos);
@@ -758,12 +791,23 @@ export class Combat {
     // Ship parts leave the target list as they go; the ship stays until it's under
     for (let i = this.hostiles.length - 1; i >= 0; i--) {
       const h = this.hostiles[i];
-      if ((h.kind === 'ship' || h.kind === 'boss') && !h.alive) this.hostiles.splice(i, 1);
+      if ((h.kind === 'ship' || h.kind === 'boss' || h.kind === 'tank') && !h.alive) this.hostiles.splice(i, 1);
     }
     if (this.boss?.gone) {
       this.events.emit('destroyed', { at: this.boss.pos, text: 'dreadnought' });
       this.group.remove(this.boss.mesh);
       this.boss = null;
+    }
+    if (this.tank?.dead && !this.tank.reported) {
+      this.tank.reported = true;
+      this.events.emit('destroyed', { at: this.tank.pos, text: 'siegeTank' });
+      hazeAll(this.tank.mesh, this.hazeUniforms);
+      this.hitStop?.trigger(0.055, 0.12);
+      if (this.model.pos.distanceTo(this.tank.pos) < 550) this.reactor.feedOvercharge(0.5, 'bossExplosion', this.tank.pos);
+    }
+    if (this.tank?.gone) {
+      this.group.remove(this.tank.mesh);
+      this.tank = null;
     }
     if (this.hammer && (this.hammer.crashed || this.hammer.pos.y < -50)) {
       this.hammer.disposeFlares(this.group);
@@ -827,16 +871,17 @@ export class Combat {
     return this.threats().length;
   }
 
-  /** Where whatever is going for the house is: launchers laid on it, bombers running in, the dreadnought's cannon. */
+  /** Where whatever is going for the house is: launchers laid on it, bombers running in, the dreadnought's cannon, the tank's gun. */
   *shellers(): Generator<THREE.Vector3> {
     for (const s of this.sams) if (s.shelling) yield s.pos;
     for (const d of this.drones) if (d.alive && d.type === 'bomber') yield d.pos;
     if (this.boss?.shelling) yield this.boss.cannon.pos;
+    if (this.tank?.shelling) yield this.tank.gun.pos;
   }
 
   /** The house is under attack: something is laid on it or a round is on its way. */
   get houseUnderFire(): boolean {
-    return this.sams.some((s) => s.shelling) || !!this.boss?.shelling || this.missiles.strikes().length > 0;
+    return this.sams.some((s) => s.shelling) || !!this.boss?.shelling || !!this.tank?.shelling || this.missiles.strikes().length > 0;
   }
 
   /**
@@ -1072,6 +1117,7 @@ export class Combat {
     for (const s of this.sams) if (s.alive && s.track > 0.5) yield s.pos;
     for (const f of this.ships) if (!f.sinking) yield* f.trackers();
     if (this.boss && !this.boss.falling) yield* this.boss.trackers();
+    if (this.tank && !this.tank.dead) yield* this.tank.trackers();
     if (this.hammer && this.hammer.alive && (this.hammer.chargingBeam || this.hammer.firingBeam)) yield this.hammer.pos;
     yield* this.netTrackers;
   }

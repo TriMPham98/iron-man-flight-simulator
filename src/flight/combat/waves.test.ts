@@ -15,6 +15,7 @@ describe('waves', () => {
     expect(first((n) => !!waveAt(n).frigate)).toBe(5);
     expect(first((n) => !!waveAt(n).bombers)).toBe(6);
     expect(first((n) => !!waveAt(n).jammers)).toBe(7);
+    expect(first((n) => !!waveAt(n).tank)).toBe(9);
     expect(first((n) => !!waveAt(n).boss)).toBe(10);
   });
 
@@ -28,7 +29,11 @@ describe('waves', () => {
     expect(waveAt(14).boss).toBe(true);
     expect(waveAt(14).frigate).toBe(false);
     expect(waveAt(19).boss).toBe(true);
-    // Never both capital ships at once
-    for (let n = 0; n < 40; n++) expect(waveAt(n).frigate && waveAt(n).boss).toBeFalsy();
+    // Never two of the big ones at once
+    for (let n = 0; n < 40; n++) {
+      const w = waveAt(n);
+      expect([w.frigate, w.boss, w.hammer, w.tank].filter(Boolean).length).toBeLessThanOrEqual(1);
+    }
+    expect(Array.from({ length: 30 }, (_, n) => waveAt(n + 10).tank).filter(Boolean).length).toBeGreaterThan(2);
   });
 });

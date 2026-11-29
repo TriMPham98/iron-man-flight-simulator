@@ -1,7 +1,8 @@
 /**
  * What each wave brings. The first ten are written out, each one introducing
  * something: launchers, interceptors, the frigate, a bomber for the house, a
- * jammer, and at the tenth the dreadnought. After that they are generated.
+ * jammer, the siege tank at the ninth, and at the tenth the dreadnought.
+ * After that they are generated.
  */
 
 export interface Wave {
@@ -13,6 +14,7 @@ export interface Wave {
   frigate?: boolean;
   boss?: boolean;
   hammer?: boolean;
+  tank?: boolean;
   line: string;
 }
 
@@ -25,17 +27,18 @@ const WAVES: readonly Wave[] = [
   { drones: 4, sams: 2, bombers: 1, line: 'A bomber, sir, and it is not here for you. It is lining up on the house.' },
   { drones: 3, interceptors: 2, jammers: 1, sams: 2, line: 'Something out there is jamming the seekers. Find the emitter and shoot it down by hand.' },
   { drones: 2, interceptors: 1, sams: 1, hammer: true, line: 'Sir — single supersonic contact, Hammer Industries signature. A combat drone, inbound at Mach 1.' },
-  { drones: 2, interceptors: 2, bombers: 1, jammers: 1, sams: 1, frigate: true, line: 'The warship is back, sir, and it has brought friends.' },
+  { drones: 3, interceptors: 2, sams: 2, tank: true, line: 'Ground contact inland, sir: a siege tank, and its gun is meant for the house. The front plate will shrug off almost anything. Hit it from above or behind.' },
   { drones: 0, interceptors: 2, sams: 0, boss: true, line: 'Sir, that is not a drone. Something very large is coming in off the sea, and it is heading for the house.' },
 ];
 
-/** What a wave brings (0 = the first): the written ones, then ever more of everything, a frigate every third and the dreadnought every fifth. */
+/** What a wave brings (0 = the first): the written ones, then ever more of everything, a frigate every third, the dreadnought every fifth and a siege tank between. */
 export function waveAt(n: number): Wave {
   if (n < WAVES.length) return WAVES[n];
   const extra = n - WAVES.length + 1;
   const boss = extra % 5 === 0;
   const frigate = !boss && extra % 3 === 0;
   const hammer = !boss && !frigate && extra % 5 === 1;
+  const tank = !boss && !frigate && !hammer && extra % 5 === 3;
   return {
     drones: 4 + extra,
     interceptors: 2 + Math.floor(extra / 2),
@@ -45,12 +48,15 @@ export function waveAt(n: number): Wave {
     frigate,
     boss,
     hammer,
+    tank,
     line: boss
       ? 'Another dreadnought, sir. They do seem to have a budget.'
-      : hammer
-        ? 'Another Hammer drone on scope, sir. Supersonic, and armed — watch its chest reactor.'
-        : frigate
-          ? 'Formation inbound, sir, and a warship standing in behind it.'
-          : 'More of them, sir. Rather a lot more.',
+      : tank
+        ? 'Another siege tank coming over the hills, sir. Same advice: top or rear.'
+        : hammer
+          ? 'Another Hammer drone on scope, sir. Supersonic, and armed — watch its chest reactor.'
+          : frigate
+            ? 'Formation inbound, sir, and a warship standing in behind it.'
+            : 'More of them, sir. Rather a lot more.',
   };
 }

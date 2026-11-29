@@ -419,6 +419,9 @@ export const AWARD = {
   /** Each piece shot off the dreadnought, and the thing itself coming down. */
   boss: 20,
   dreadnought: 300,
+  /** Each piece shot off the siege tank, and the tank itself going up. */
+  tank: 20,
+  siegeTank: 250,
   /** Supersonic Hammer drone. */
   hammer: 250,
   /** A cleared wave: the base plus this × its number, and half as much again with no hit taken. */
@@ -438,7 +441,7 @@ export const AWARD = {
   payloadDetonation: 45,
 } as const;
 /** What the award for a kill is called, where the kind's own name won't do. */
-const DOWNED: Partial<Record<string, string>> = { frigate: 'WARSHIP SUNK', boss: 'DREADNOUGHT SYSTEM OUT', dreadnought: 'DREADNOUGHT DOWN', hammer: 'HAMMER DRONE DOWN' };
+const DOWNED: Partial<Record<string, string>> = { frigate: 'WARSHIP SUNK', boss: 'DREADNOUGHT SYSTEM OUT', dreadnought: 'DREADNOUGHT DOWN', hammer: 'HAMMER DRONE DOWN', tank: 'SIEGE TANK SYSTEM OUT', siegeTank: 'SIEGE TANK DOWN' };
 /** A landing only pays after this long in the air (s): no hopping on the pad for points. */
 export const LANDING_MIN_AIR = 30;
 

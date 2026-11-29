@@ -5,6 +5,7 @@ import { Drone, type DroneType } from '../combat/drones';
 import { Frigate } from '../combat/frigate';
 import { HammerDrone } from '../combat/hammerDrone';
 import { SamSite } from '../combat/sams';
+import { SiegeTank } from '../combat/siegeTank';
 import type { DamageKind, Hostile } from '../combat/types';
 import { inCosmeticScope } from './netDamage';
 import { encodeWorldState, NetBodyClass, type NetBody, type NetEvent, type PlayerRole, type WorldNetState } from './protocol';
@@ -22,7 +23,7 @@ const SNAP_DIST = 80;
 /** Gone from the host's snapshots this long (s): gone here too. */
 const VANISH_AFTER = 0.6;
 
-type Body = Drone | SamSite | Frigate | Dreadnought | HammerDrone;
+type Body = Drone | SamSite | Frigate | Dreadnought | SiegeTank | HammerDrone;
 type DamageFn = (amount: number, at: THREE.Vector3, kind: DamageKind) => boolean;
 
 const DRONE_CLS: Record<DroneType, number> = {
@@ -39,7 +40,7 @@ const CLS_DRONE: Record<number, DroneType> = {
 };
 
 function partsOf(b: Body): readonly Hostile[] | null {
-  return b instanceof Frigate || b instanceof Dreadnought ? b.parts : null;
+  return b instanceof Frigate || b instanceof Dreadnought || b instanceof SiegeTank ? b.parts : null;
 }
 
 /** A guest's puppet of one host enemy, and the last pose the host sent for it. */
@@ -227,6 +228,7 @@ export class EnemySync {
     for (const s of c.sams) add(s, NetBodyClass.SAM, s.alive, s.hp);
     for (const f of c.ships) add(f, NetBodyClass.FRIGATE, !f.sunk, 0);
     if (c.boss) add(c.boss, NetBodyClass.BOSS, !c.boss.gone, 0);
+    if (c.tank) add(c.tank, NetBodyClass.TANK, !c.tank.dead, 0);
     if (c.hammer) add(c.hammer, NetBodyClass.HAMMER, c.hammer.alive, c.hammer.hp);
     return { t: this.clock, wave: c.wave, houseHp: c.houseHp, bodies };
   }
@@ -275,6 +277,8 @@ export class EnemySync {
         return c.spawnFrigate(b.pos);
       case NetBodyClass.BOSS:
         return c.spawnBoss();
+      case NetBodyClass.TANK:
+        return c.spawnTank();
       case NetBodyClass.HAMMER:
         return c.spawnHammer(b.pos);
     }
@@ -285,6 +289,7 @@ export class EnemySync {
     const c = this.combat;
     if (body instanceof Frigate) return c.ships.includes(body);
     if (body instanceof Dreadnought) return c.boss === body;
+    if (body instanceof SiegeTank) return c.tank === body;
     if (body instanceof HammerDrone) return c.hammer === body;
     if (body instanceof SamSite) return c.sams.includes(body);
     return c.drones.includes(body);

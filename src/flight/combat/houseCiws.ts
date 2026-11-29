@@ -460,7 +460,7 @@ export class HouseCiws {
     // Everything fire control may engage, once per frame
     const el = this.eligible;
     el.length = 0;
-    for (const h of hostiles) if (h.alive && h.kind !== 'sam' && h.kind !== 'ship') el.push(h);
+    for (const h of hostiles) if (h.alive && h.kind !== 'sam' && h.kind !== 'ship' && h.kind !== 'tank') el.push(h);
 
     for (let i = 0; i < count; i++) {
       this.stepMount(this.mounts[i], i, dt, tier, range, el, particles, events, disabled);

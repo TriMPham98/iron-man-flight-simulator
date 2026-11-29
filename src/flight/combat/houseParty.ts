@@ -369,7 +369,7 @@ function wingmanScore(pos: THREE.Vector3, playerPos: THREE.Vector3, h: Hostile):
   const d = pos.distanceTo(h.pos);
   const dp = playerPos.distanceTo(h.pos);
   const priorityBias =
-    h.kind === 'bomber' ? 0.35 : h.kind === 'sam' ? 0.55 : h.kind === 'boss' ? 0.6 : h.kind === 'hammer' ? 0.65 : 1.0;
+    h.kind === 'bomber' ? 0.35 : h.kind === 'sam' ? 0.55 : h.kind === 'boss' || h.kind === 'tank' ? 0.6 : h.kind === 'hammer' ? 0.65 : 1.0;
   const peel = dp < PEEL_RANGE ? 0.5 : 1;
   const hardened = h.hardened ? 20 : 1;
   return (d * 0.6 + dp * 0.4) * priorityBias * peel * hardened;

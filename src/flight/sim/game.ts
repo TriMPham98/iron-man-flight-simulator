@@ -248,7 +248,7 @@ export class Game {
       const lock = this.combat.poundLock;
       if (c.pressed.has('KeyQ') && lock && !m.poundTarget) {
         this.poundVel.copy(lock.vel);
-        m.startPound(poundLead(m.pos, Math.max(m.speed, POUND_SPEED_MIN), lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), new THREE.Vector3()));
+        m.startPound(poundLead(m.pos, Math.max(m.speed, POUND_SPEED_MIN), lock.poundAt ?? lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), new THREE.Vector3()));
         this.freefall = false;
         this.events.emit('groundPound', { at: m.pos, value: 0 });
       } else if (c.freefallToggle && !m.poundTarget) {
@@ -526,7 +526,7 @@ export class Game {
       // (the target's moving: steer onto where it'll be, not where it was)
       if (lock) {
         this.poundVel.lerp(lock.vel, 1 - Math.exp(-this.frameDt / 0.35));
-        m.retargetPound(poundLead(m.pos, m.poundRate, lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), this._poundAt));
+        m.retargetPound(poundLead(m.pos, m.poundRate, lock.poundAt ?? lock.pos, this.poundVel, (x, z) => this.ground.surface(x, z), this._poundAt));
       }
     } else if (!m.grounded && !this.autoLand && c.down <= 0 && !c.lost && m.immersion < 0.3) {
       lock = pickPoundTarget(m.pos, this.rig.aim(this._aim), c.hostiles, this.ground, prev);

@@ -680,6 +680,7 @@ export class Hud {
     this.drawRefitHint(g, dt, s);
     this.drawLines(g, s);
     this.drawBoss(g, combat, s);
+    this.drawTank(g, combat, s);
     this.drawBanner(g, s);
     this.drawSummary(g, dt, s);
     this.drawAwards(g, s);
@@ -981,7 +982,7 @@ export class Hud {
       g.scale(pop, pop);
       const name = STREAK_NAME[Math.min(sp.streak, STREAK_NAME.length) - 1];
       this.text(g, name, 0, 0, (13 + Math.min(4, sp.streak - 1) * 1.5) * s, sp.streak > 1 ? AMBER : WHITE, 'center', JARVIS);
-      if (sp.kind) this.text(g, sp.kind === 'SHIP' ? 'WARSHIP  DOWN' : sp.kind === 'BOSS' ? 'SYSTEM  OUT' : `${sp.kind}  DOWN`, 0, 14 * s, 8 * s, CYAN, 'center', JARVIS);
+      if (sp.kind) this.text(g, sp.kind === 'SHIP' ? 'WARSHIP  DOWN' : sp.kind === 'BOSS' || sp.kind === 'TANK' ? 'SYSTEM  OUT' : `${sp.kind}  DOWN`, 0, 14 * s, 8 * s, CYAN, 'center', JARVIS);
       g.restore();
     }
   }
@@ -1154,6 +1155,38 @@ export class Hud {
     });
     this.text(g, 'ENGINES', x0 + 54 * s, y + 14 * s, 7 * s, CYAN_LABEL, 'left', JARVIS, 80 * s);
     if (b.shelling && Math.sin(this.time * 10) > 0) this.text(g, 'CANNON ON THE HOUSE', x0 + W, y + 14 * s, 7 * s, AMBER, 'right', JARVIS, W - 144 * s);
+    g.restore();
+  }
+
+  /** The siege tank, while it fights (and no dreadnought has the spot): its hull, where to hit it, a pip per track. */
+  private drawTank(g: CanvasRenderingContext2D, c: Combat, s: number): void {
+    const k = c.tank;
+    if (!k || k.dead || (c.boss && !c.boss.falling)) return;
+    const W = Math.max(160 * s, Math.min(300 * s, 2 * (this.rightColumn(s).left - 24 * s - this.w / 2)));
+    const x0 = this.w / 2 - W / 2;
+    const y = (this.bottomInset > 0 ? 150 : 104) * s;
+    const hp = k.hull.hp / k.hull.maxHp;
+    g.save();
+    this.glass(g, x0 - 10 * s, y - 16 * s, W + 20 * s, 38 * s, s);
+    this.text(g, 'SIEGE TANK', x0, y - 6 * s, 8 * s, RED, 'left', JARVIS, W / 2 - 6 * s);
+    const [state, tone] = k.smoked
+      ? ['SMOKE · NO LOCK', AMBER]
+      : k.deflectT > 0
+        ? ['DEFLECTED', WHITE]
+        : k.armoured
+          ? ['HIT TOP OR REAR', AMBER]
+          : ['ENGINE OUT', CYAN];
+    this.text(g, state, x0 + W, y - 6 * s, 8 * s, tone, 'right', JARVIS, W / 2 - 6 * s);
+    this.meterBar(g, x0, y + 3 * s, W, 4 * s, hp, k.armoured ? AMBER : RED, 'rgba(255,255,255,0.14)');
+    const n = k.tracksUp;
+    this.crisp(g, () => {
+      for (let i = 0; i < 2; i++) {
+        g.fillStyle = i < n ? RED : 'rgba(255,255,255,0.16)';
+        g.fillRect(x0 + i * 12 * s, y + 12 * s, 9 * s, 3 * s);
+      }
+    });
+    this.text(g, 'TRACKS', x0 + 30 * s, y + 14 * s, 7 * s, CYAN_LABEL, 'left', JARVIS, 80 * s);
+    if (k.shelling && Math.sin(this.time * 10) > 0) this.text(g, 'GUN ON THE HOUSE', x0 + W, y + 14 * s, 7 * s, AMBER, 'right', JARVIS, W - 120 * s);
     g.restore();
   }
 

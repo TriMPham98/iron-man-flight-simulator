@@ -341,6 +341,7 @@ export const NetBodyClass = {
   FRIGATE: 5,
   BOSS: 6,
   HAMMER: 7,
+  TANK: 8,
 } as const;
 
 export interface NetBody {
