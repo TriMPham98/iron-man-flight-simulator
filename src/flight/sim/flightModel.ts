@@ -161,7 +161,7 @@ const POUND_SPEED_MAX = 340;
 /** How hard the guidance bends the path onto the line at the target (m/s², ~26 g: a cruise straight down in about a second). */
 const POUND_ACC = 260;
 /** Gives up a pound that hasn't hit in this long (s). */
-const POUND_TIMEOUT = 8;
+const POUND_TIMEOUT = 14;
 /** Palm jets braking (X) against the travel (m/s²). */
 const PALM_BRAKE = 9;
 /**

@@ -8,7 +8,7 @@ import { isGroundTarget, type Hostile } from './types';
  */
 
 /** Farthest it locks a pound from (m). */
-export const POUND_RANGE = 1400;
+export const POUND_RANGE = 2500;
 /** Lowest it pounds from above the target (m): any closer and it's a step, not a slam. */
 const POUND_MIN_DROP = 15;
 /** Shallowest line it drives down (rad, ~12°): flatter is a strafing run, not a pound. */
