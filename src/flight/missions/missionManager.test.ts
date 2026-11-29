@@ -16,7 +16,7 @@ import {
   MISSION_DEBRIEF_SECONDS,
   MISSIONS,
   MissionManager,
-  RIVAL_CLEAR_REWARD,
+  HAMMER_CLEAR_REWARD,
 } from './missionManager';
 import {
   RESCUE_CLEAR_BONUS,
@@ -46,7 +46,7 @@ function makeControls(overrides: Partial<MissionControls> = {}): MissionControls
   };
 }
 
-function makeHarness(opts: { withRival?: boolean } = {}) {
+function makeHarness(opts: { withHammer?: boolean } = {}) {
   const padPos = new THREE.Vector3(0, 54.35, 1210);
   const pos = padPos.clone();
   const vel = new THREE.Vector3(0, 0, 0);
@@ -86,7 +86,7 @@ function makeHarness(opts: { withRival?: boolean } = {}) {
   const rounds: Round[] = [];
   const group = new THREE.Group();
 
-  let mockRival: Hostile | null = null;
+  let mockHammer: Hostile | null = null;
 
   const combat: MissionCombatAdapter = {
     wavesEnabled: true,
@@ -146,15 +146,15 @@ function makeHarness(opts: { withRival?: boolean } = {}) {
       group.add(drone.mesh);
       return drone;
     },
-    ...(opts.withRival
+    ...(opts.withHammer
       ? {
-          spawnRival: (): Hostile => {
-            const rivalMesh = new THREE.Group();
-            group.add(rivalMesh);
-            const rival: Hostile & { mode: string; crashed: boolean; mesh: THREE.Object3D } = {
+          spawnHammer: (): Hostile => {
+            const hammerMesh = new THREE.Group();
+            group.add(hammerMesh);
+            const hammer: Hostile & { mode: string; crashed: boolean; mesh: THREE.Object3D } = {
               id: 7777,
               kind: 'boss',
-              label: 'RIVAL ACE',
+              label: 'HAMMER DRONE',
               pos: new THREE.Vector3(0, 600, 2600),
               vel: new THREE.Vector3(0, 0, -250),
               radius: 2.4,
@@ -164,20 +164,20 @@ function makeHarness(opts: { withRival?: boolean } = {}) {
               threatened: 0,
               mode: 'attack',
               crashed: false,
-              mesh: rivalMesh,
+              mesh: hammerMesh,
               damage(amt: number) {
-                rival.hp -= amt;
-                if (rival.hp <= 0) {
-                  rival.hp = 0;
-                  rival.alive = false;
+                hammer.hp -= amt;
+                if (hammer.hp <= 0) {
+                  hammer.hp = 0;
+                  hammer.alive = false;
                   return true;
                 }
                 return false;
               },
             };
-            mockRival = rival;
-            hostiles.push(rival);
-            return rival;
+            mockHammer = hammer;
+            hostiles.push(hammer);
+            return hammer;
           },
         }
       : {}),
@@ -211,15 +211,15 @@ function makeHarness(opts: { withRival?: boolean } = {}) {
     blasts,
     houseHits,
     spawnedDroneTypes,
-    getRival: () => mockRival,
+    getHammer: () => mockHammer,
   };
 }
 
-describe('MissionManager architecture & Rival adapter', () => {
+describe('MissionManager architecture & Hammer adapter', () => {
   it('exposes all 4 selectable missions and pauses/restores auto-wave spawning cleanly', () => {
     const h = makeHarness();
     expect(h.manager.definitions).toHaveLength(4);
-    expect(MISSIONS.map((m) => m.id)).toEqual(['rescue', 'cruise', 'stealth', 'rival']);
+    expect(MISSIONS.map((m) => m.id)).toEqual(['rescue', 'cruise', 'stealth', 'hammer']);
     expect(h.combat.wavesEnabled).toBe(true);
 
     expect(h.manager.startMission('rescue')).toBe(true);
@@ -233,10 +233,10 @@ describe('MissionManager architecture & Rival adapter', () => {
     expect(h.manager.telemetry).toBeNull();
   });
 
-  it('handles Rival Suit Duel cleanly when spawnRival is not yet integrated', () => {
-    const h = makeHarness({ withRival: false });
-    expect(h.manager.rivalAvailable).toBe(false);
-    expect(h.manager.startMission('rival')).toBe(false);
+  it('handles Hammer drone Duel cleanly when spawnHammer is not yet integrated', () => {
+    const h = makeHarness({ withHammer: false });
+    expect(h.manager.hammerAvailable).toBe(false);
+    expect(h.manager.startMission('hammer')).toBe(false);
     // Waves immediately restored and informative standby notice emitted
     expect(h.combat.wavesEnabled).toBe(true);
     expect(h.manager.activeId).toBeNull();
@@ -246,39 +246,39 @@ describe('MissionManager architecture & Rival adapter', () => {
     expect(h.manager.telemetry).toBeNull();
   });
 
-  it('launches and completes Rival Suit Duel when combat.spawnRival is present', () => {
-    const h = makeHarness({ withRival: true });
-    expect(h.manager.rivalAvailable).toBe(true);
-    expect(h.manager.startMission('rival')).toBe(true);
+  it('launches and completes Hammer drone Duel when combat.spawnHammer is present', () => {
+    const h = makeHarness({ withHammer: true });
+    expect(h.manager.hammerAvailable).toBe(true);
+    expect(h.manager.startMission('hammer')).toBe(true);
     expect(h.combat.wavesEnabled).toBe(false);
 
-    const rival = h.getRival()!;
-    expect(rival).toBeTruthy();
-    rival.damage(9999, rival.pos, 'unibeam');
+    const hammer = h.getHammer()!;
+    expect(hammer).toBeTruthy();
+    hammer.damage(9999, hammer.pos, 'unibeam');
 
     const tel = h.manager.update(0.05, makeControls());
     expect(tel?.phase).toBe('victory');
-    expect(h.manager.completed.has('rival')).toBe(true);
+    expect(h.manager.completed.has('hammer')).toBe(true);
     expect(h.combat.wavesEnabled).toBe(true);
-    expect(h.awards.some((a) => a.points === RIVAL_CLEAR_REWARD)).toBe(true);
+    expect(h.awards.some((a) => a.points === HAMMER_CLEAR_REWARD)).toBe(true);
   });
 
-  it('cleanly tears down a living Rival Ace on abort/switch (crashed=true, mode=dying, mesh hidden/removed) and supports silent reset cleanup', () => {
-    const h = makeHarness({ withRival: true });
-    expect(h.manager.startMission('rival')).toBe(true);
-    const rival = h.getRival() as Hostile & { crashed: boolean; mode: string; mesh: THREE.Object3D };
-    expect(rival.alive).toBe(true);
-    expect(h.combat.hostiles).toContain(rival);
+  it('cleanly tears down a living Hammer drone on abort/switch (crashed=true, mode=dying, mesh hidden/removed) and supports silent reset cleanup', () => {
+    const h = makeHarness({ withHammer: true });
+    expect(h.manager.startMission('hammer')).toBe(true);
+    const hammer = h.getHammer() as Hostile & { crashed: boolean; mode: string; mesh: THREE.Object3D };
+    expect(hammer.alive).toBe(true);
+    expect(h.combat.hostiles).toContain(hammer);
 
     const linesBefore = h.jarvisLines.length;
     h.manager.abortMission(true);
 
-    expect(rival.alive).toBe(false);
-    expect(rival.crashed).toBe(true);
-    expect(rival.mode).toBe('dying');
-    expect(rival.mesh.visible).toBe(false);
-    expect(h.combat.hostiles).not.toContain(rival);
-    expect(h.combat.group.children).not.toContain(rival.mesh);
+    expect(hammer.alive).toBe(false);
+    expect(hammer.crashed).toBe(true);
+    expect(hammer.mode).toBe('dying');
+    expect(hammer.mesh.visible).toBe(false);
+    expect(h.combat.hostiles).not.toContain(hammer);
+    expect(h.combat.group.children).not.toContain(hammer.mesh);
     expect(h.combat.wavesEnabled).toBe(true);
     expect(h.manager.activeId).toBeNull();
     // Silent reset/redeploy abort does not emit extra JARVIS abort chatter

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Suit } from '../../suit/Suit';
 import type { Particles } from '../fx/particles';
 import { CruiseMissileMission } from '../missions/cruiseMissile';
-import { MissionManager, RIVAL_CLEAR_REWARD } from '../missions/missionManager';
+import { MissionManager, HAMMER_CLEAR_REWARD } from '../missions/missionManager';
 import { RescueMission } from '../missions/rescueMission';
 import { StealthStrikeMission } from '../missions/stealthStrike';
 import type { MissionControls } from '../missions/types';
@@ -15,9 +15,9 @@ import type { Heightfield } from '../world/heightfield';
 import { Combat } from './combat';
 import type { SurfaceQuery } from './explosions';
 import { RAM_MIN_SPEED, UNIBEAM_BASE_COOL, WATER_COOL_BONUS } from './physicsWeapons';
-import { RIVAL_BEAM_CHARGE, RivalSuit } from './rivalSuit';
+import { HAMMER_BEAM_CHARGE, HammerDrone } from './hammerDrone';
 
-// Headless canvas stub for glow/flare textures used by Missiles, PlayerWeapons, RivalSuit
+// Headless canvas stub for glow/flare textures used by Missiles, PlayerWeapons, HammerDrone
 const ctx2d = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
 vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx2d }) });
 
@@ -125,64 +125,64 @@ function makeIntegratedHarness() {
 }
 
 describe('Cross-Pillar Integration (Pillars 1–3)', () => {
-  it('Pillar 3A ↔ 3B: launches RivalDuelMission via MissionManager with real Combat.spawnRival() and handles abort + victory cleanly', () => {
+  it('Pillar 3A ↔ 3B: launches HammerDroneMission via MissionManager with real Combat.spawnHammer() and handles abort + victory cleanly', () => {
     const h = makeIntegratedHarness();
-    expect(h.missions.rivalAvailable).toBe(true);
+    expect(h.missions.hammerAvailable).toBe(true);
     expect(h.combat.wavesEnabled).toBe(true);
 
-    // Launch real Rival Suit Duel through MissionManager
-    expect(h.missions.startMission('rival')).toBe(true);
+    // Launch real Hammer drone Duel through MissionManager
+    expect(h.missions.startMission('hammer')).toBe(true);
     expect(h.combat.wavesEnabled).toBe(false);
-    expect(h.combat.rival).toBeInstanceOf(RivalSuit);
-    const rival1 = h.combat.rival!;
-    expect(h.combat.hostiles).toContain(rival1);
+    expect(h.combat.hammer).toBeInstanceOf(HammerDrone);
+    const hammer1 = h.combat.hammer!;
+    expect(h.combat.hostiles).toContain(hammer1);
 
-    // Abort cleans up the real RivalSuit, restores waves, and leaves zero orphaned hostiles
+    // Abort cleans up the real HammerDrone, restores waves, and leaves zero orphaned hostiles
     h.missions.abortMission(true);
-    expect(rival1.alive).toBe(false);
-    expect(rival1.crashed).toBe(true);
-    expect(h.combat.hostiles).not.toContain(rival1);
+    expect(hammer1.alive).toBe(false);
+    expect(hammer1.crashed).toBe(true);
+    expect(h.combat.hostiles).not.toContain(hammer1);
     expect(h.combat.wavesEnabled).toBe(true);
 
-    // Re-launching spawns a fresh RivalSuit and defeating it completes the mission + feeds reactor overcharge
-    expect(h.missions.startMission('rival')).toBe(true);
-    const rival2 = h.combat.rival!;
-    expect(rival2).toBeInstanceOf(RivalSuit);
-    expect(rival2).not.toBe(rival1);
-    expect(rival2.alive).toBe(true);
+    // Re-launching spawns a fresh HammerDrone and defeating it completes the mission + feeds reactor overcharge
+    expect(h.missions.startMission('hammer')).toBe(true);
+    const hammer2 = h.combat.hammer!;
+    expect(hammer2).toBeInstanceOf(HammerDrone);
+    expect(hammer2).not.toBe(hammer1);
+    expect(hammer2.alive).toBe(true);
 
     const ocBefore = h.combat.reactor.overcharge;
-    rival2.damage(9999, rival2.pos, 'unibeam');
+    hammer2.damage(9999, hammer2.pos, 'unibeam');
     h.combat.update(1 / 60, 1, idleControls(), new THREE.Vector3(0, 0, -1), h.model.pos);
     const tel = h.missions.update(1 / 60, idleMissionControls());
 
     expect(tel?.phase).toBe('victory');
-    expect(h.missions.completed.has('rival')).toBe(true);
+    expect(h.missions.completed.has('hammer')).toBe(true);
     expect(h.combat.wavesEnabled).toBe(true);
-    expect(h.awards.some((a) => a.points === RIVAL_CLEAR_REWARD)).toBe(true);
+    expect(h.awards.some((a) => a.points === HAMMER_CLEAR_REWARD)).toBe(true);
     expect(h.combat.reactor.overcharge).toBeGreaterThan(ocBefore);
-    expect(h.combat.reactor.lastFeedReason).toBe('rivalDefeated');
+    expect(h.combat.reactor.lastFeedReason).toBe('hammerDefeated');
   });
 
-  it('Pillar 2 ↔ 3A: Rival Ace Unibeam striking player in SHIELDS mode feeds ReactorPower toward 400% overcharge', () => {
+  it('Pillar 2 ↔ 3A: Hammer drone Unibeam striking player in SHIELDS mode feeds ReactorPower toward 400% overcharge', () => {
     const h = makeIntegratedHarness();
-    const rival = h.combat.spawnRival(h.model.pos);
+    const hammer = h.combat.spawnHammer(h.model.pos);
     h.model.pos.set(0, 600, 0);
     h.model.vel.set(0, 0, 0);
-    rival.pos.set(0, 600, 320);
-    rival.vel.set(0, 0, -100);
-    rival.mode = 'strafe';
-    (rival as unknown as { beamCooldown: number }).beamCooldown = 0;
+    hammer.pos.set(0, 600, 320);
+    hammer.vel.set(0, 0, -100);
+    hammer.mode = 'strafe';
+    (hammer as unknown as { beamCooldown: number }).beamCooldown = 0;
 
     // Route reactor power to SHIELDS via Digit3
     h.combat.reactor.handleInput(new Set([REACTOR_KEYS.SHIELDS]), h.model.pos);
     expect(h.combat.reactor.mode).toBe('SHIELDS');
     expect(h.combat.reactor.overcharge).toBe(0);
 
-    // Advance combat until Rival charges and sweeps its Unibeam onto the shielded player
+    // Advance combat until Hammer charges and sweeps its Unibeam onto the shielded player
     const aim = new THREE.Vector3(0, 0, 1);
     let t = 0;
-    const totalSteps = Math.round((RIVAL_BEAM_CHARGE + 1.4) * 60);
+    const totalSteps = Math.round((HAMMER_BEAM_CHARGE + 1.4) * 60);
     for (let i = 0; i < totalSteps; i++) {
       t += 1 / 60;
       h.events.time = t;
@@ -190,8 +190,8 @@ describe('Cross-Pillar Integration (Pillars 1–3)', () => {
       if (h.combat.reactor.overchargeActive) break;
     }
 
-    // Rival beam energy was absorbed into the overcharge capacitor (and/or triggered 400% overcharge)
-    expect(h.combat.reactor.lastFeedReason).toBe('rivalBeam');
+    // Hammer beam energy was absorbed into the overcharge capacitor (and/or triggered 400% overcharge)
+    expect(h.combat.reactor.lastFeedReason).toBe('hammerBeam');
     expect(h.combat.reactor.overchargeActive || h.combat.reactor.overcharge > 0.15).toBe(true);
   });
 

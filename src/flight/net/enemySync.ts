@@ -3,7 +3,7 @@ import type { Combat } from '../combat/combat';
 import { Dreadnought } from '../combat/dreadnought';
 import { Drone, type DroneType } from '../combat/drones';
 import { Frigate } from '../combat/frigate';
-import { RivalSuit } from '../combat/rivalSuit';
+import { HammerDrone } from '../combat/hammerDrone';
 import { SamSite } from '../combat/sams';
 import type { DamageKind, Hostile } from '../combat/types';
 import { inCosmeticScope } from './netDamage';
@@ -22,7 +22,7 @@ const SNAP_DIST = 80;
 /** Gone from the host's snapshots this long (s): gone here too. */
 const VANISH_AFTER = 0.6;
 
-type Body = Drone | SamSite | Frigate | Dreadnought | RivalSuit;
+type Body = Drone | SamSite | Frigate | Dreadnought | HammerDrone;
 type DamageFn = (amount: number, at: THREE.Vector3, kind: DamageKind) => boolean;
 
 const DRONE_CLS: Record<DroneType, number> = {
@@ -227,7 +227,7 @@ export class EnemySync {
     for (const s of c.sams) add(s, NetBodyClass.SAM, s.alive, s.hp);
     for (const f of c.ships) add(f, NetBodyClass.FRIGATE, !f.sunk, 0);
     if (c.boss) add(c.boss, NetBodyClass.BOSS, !c.boss.gone, 0);
-    if (c.rival) add(c.rival, NetBodyClass.RIVAL, c.rival.alive, c.rival.hp);
+    if (c.hammer) add(c.hammer, NetBodyClass.HAMMER, c.hammer.alive, c.hammer.hp);
     return { t: this.clock, wave: c.wave, houseHp: c.houseHp, bodies };
   }
 
@@ -275,8 +275,8 @@ export class EnemySync {
         return c.spawnFrigate(b.pos);
       case NetBodyClass.BOSS:
         return c.spawnBoss();
-      case NetBodyClass.RIVAL:
-        return c.spawnRival(b.pos);
+      case NetBodyClass.HAMMER:
+        return c.spawnHammer(b.pos);
     }
     return null;
   }
@@ -285,7 +285,7 @@ export class EnemySync {
     const c = this.combat;
     if (body instanceof Frigate) return c.ships.includes(body);
     if (body instanceof Dreadnought) return c.boss === body;
-    if (body instanceof RivalSuit) return c.rival === body;
+    if (body instanceof HammerDrone) return c.hammer === body;
     if (body instanceof SamSite) return c.sams.includes(body);
     return c.drones.includes(body);
   }

@@ -1,9 +1,9 @@
 import type * as THREE from 'three';
 
-export type HostileKind = 'drone' | 'interceptor' | 'bomber' | 'jammer' | 'sam' | 'ship' | 'boss' | 'rival';
+export type HostileKind = 'drone' | 'interceptor' | 'bomber' | 'jammer' | 'sam' | 'ship' | 'boss' | 'hammer';
 
 /** Kinds that fly (the HUD paints them red; the rest are amber). */
-export const isAircraft = (k: HostileKind): boolean => k === 'drone' || k === 'interceptor' || k === 'bomber' || k === 'jammer' || k === 'rival';
+export const isAircraft = (k: HostileKind): boolean => k === 'drone' || k === 'interceptor' || k === 'bomber' || k === 'jammer' || k === 'hammer';
 
 /** Kinds that sit on the ground or the sea (the hills can hide them from a seeker). */
 export const isGroundTarget = (k: HostileKind): boolean => k === 'sam' || k === 'ship';

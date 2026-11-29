@@ -18,7 +18,7 @@ import { HOUSE_PARTY_KEY, HousePartyManager } from './houseParty';
 import { Missiles, type Missile } from './missiles';
 import { POUND_SLAM_SCALE, PhysicsWeapons } from './physicsWeapons';
 import { PlayerWeapons } from './playerWeapons';
-import { RivalSuit } from './rivalSuit';
+import { HammerDrone } from './hammerDrone';
 import { SamSite, samSites } from './sams';
 import type { Hostile, HouseTarget, PlayerTarget } from './types';
 import { STOCK_SPEC, type SuitSpec } from '../sim/upgrades';
@@ -121,8 +121,8 @@ export class Combat {
   readonly ships: Frigate[] = [];
   /** The dreadnought, while there is one. */
   boss: Dreadnought | null = null;
-  /** The supersonic rival powered-armour ace, while there is one. */
-  rival: RivalSuit | null = null;
+  /** The supersonic hammer powered-armour ace, while there is one. */
+  hammer: HammerDrone | null = null;
   readonly hostiles: Hostile[] = [];
   /** The ground target Q would pound, or the one being pounded (set by Game each frame). */
   poundLock: Hostile | null = null;
@@ -239,9 +239,9 @@ export class Combat {
         self.armor = Math.max(0, self.armor - (amount * self.spec.damageTaken * self.reactor.modifiers.damageTaken * brace) / 100);
         let absorbed = 0;
         if (kind === 'beam') {
-          // Absorbing the Rival Ace's Unibeam in SHIELDS mode rapidly surges the 400% capacitor
+          // Absorbing the Hammer drone's Unibeam in SHIELDS mode rapidly surges the 400% capacitor
           if (self.reactor.mode === 'SHIELDS') {
-            absorbed = self.reactor.feedOvercharge(Math.min(0.4, amount * 0.055), 'rivalBeam', at);
+            absorbed = self.reactor.feedOvercharge(Math.min(0.4, amount * 0.055), 'hammerBeam', at);
           }
         } else {
           absorbed = self.reactor.onArmorHit(amount, at);
@@ -344,10 +344,10 @@ export class Combat {
     for (const f of this.ships) this.group.remove(f.mesh);
     if (this.boss) this.group.remove(this.boss.mesh);
     this.boss = null;
-    if (this.rival) {
-      this.rival.disposeFlares(this.group);
-      this.group.remove(this.rival.mesh);
-      this.rival = null;
+    if (this.hammer) {
+      this.hammer.disposeFlares(this.group);
+      this.group.remove(this.hammer.mesh);
+      this.hammer = null;
     }
     this.drones.length = this.sams.length = this.ships.length = this.hostiles.length = 0;
   }
@@ -390,8 +390,8 @@ export class Combat {
     return b;
   }
 
-  /** Take one enemy (a drone, SAM, frigate, the dreadnought or the rival) out of the fight without a kill: gone on the host. */
-  removeBody(body: Drone | SamSite | Frigate | Dreadnought | RivalSuit): void {
+  /** Take one enemy (a drone, SAM, frigate, the dreadnought or the hammer) out of the fight without a kill: gone on the host. */
+  removeBody(body: Drone | SamSite | Frigate | Dreadnought | HammerDrone): void {
     const drop = (h: Hostile) => {
       const i = this.hostiles.indexOf(h);
       if (i >= 0) this.hostiles.splice(i, 1);
@@ -407,9 +407,9 @@ export class Combat {
     } else if (body instanceof Dreadnought) {
       if (this.boss === body) this.boss = null;
       body.parts.forEach(drop);
-    } else if (body instanceof RivalSuit) {
+    } else if (body instanceof HammerDrone) {
       body.disposeFlares(this.group);
-      if (this.rival === body) this.rival = null;
+      if (this.hammer === body) this.hammer = null;
       drop(body);
     } else if (body instanceof SamSite) {
       pull(this.sams, body);
@@ -430,23 +430,23 @@ export class Combat {
     return s;
   }
 
-  /** The supersonic Rival Ace powered-armour boss (one at a time). */
-  spawnRival(near: THREE.Vector3 = this.model.pos): RivalSuit {
-    if (this.rival && this.rival.alive) return this.rival;
-    if (this.rival) {
-      this.rival.disposeFlares(this.group);
-      this.group.remove(this.rival.mesh);
-      const idx = this.hostiles.indexOf(this.rival);
+  /** The supersonic Hammer drone powered-armour boss (one at a time). */
+  spawnHammer(near: THREE.Vector3 = this.model.pos): HammerDrone {
+    if (this.hammer && this.hammer.alive) return this.hammer;
+    if (this.hammer) {
+      this.hammer.disposeFlares(this.group);
+      this.group.remove(this.hammer.mesh);
+      const idx = this.hostiles.indexOf(this.hammer);
       if (idx >= 0) this.hostiles.splice(idx, 1);
-      this.rival = null;
+      this.hammer = null;
     }
     const angle = Math.atan2(1, -0.3) + (Math.random() - 0.5) * 0.9;
     const range = 1800 + Math.random() * 500;
     const at = new THREE.Vector3(near.x + Math.cos(angle) * range, 0, near.z + Math.sin(angle) * range);
     at.y = Math.max(this.field.surfaceAt(at.x, at.z), near.y, 0) + 550;
     const heading = near.clone().sub(at).setY(0);
-    const r = new RivalSuit(at, heading);
-    this.rival = r;
+    const r = new HammerDrone(at, heading);
+    this.hammer = r;
     this.hostiles.push(r);
     hazeAll(r.mesh, this.hazeUniforms);
     this.group.add(r.mesh);
@@ -503,7 +503,7 @@ export class Combat {
     const w = waveAt(this.wave);
     if (w.frigate) this.spawnFrigate();
     if (w.boss) this.spawnBoss();
-    if (w.rival) this.spawnRival();
+    if (w.hammer) this.spawnHammer();
     // From inland, over the ridges, 2.6–3.5 km out (a few seconds' dash, not half a minute's wait)
     const base = Math.atan2(-1, 0.2) + (Math.random() - 0.5) * 1.2;
     const flight: DroneType[] = [
@@ -653,8 +653,8 @@ export class Combat {
         }
       }
     }
-    if (this.rival) {
-      this.rival.update(dt, t, this.targetFor(this.rival.pos), this.ground, this.missiles, this.particles, this.streaks, this.explosions, this.events, this.group);
+    if (this.hammer) {
+      this.hammer.update(dt, t, this.targetFor(this.hammer.pos), this.ground, this.missiles, this.particles, this.streaks, this.explosions, this.events, this.group);
     }
     this.physics.update(dt, this.model, this.weapons, this.drones, this.missiles, this.player, this.ground, this.particles, this.explosions, this.events);
     const swapRes = this.houseParty.update(
@@ -722,9 +722,9 @@ export class Combat {
           if ((part.role === 'core' || part.role === 'engine') && this.model.pos.distanceTo(part.pos) < 550) {
             this.reactor.feedOvercharge(part.role === 'core' ? 0.65 : 0.2, 'bossExplosion', part.pos);
           }
-        } else if (h.kind === 'rival') {
-          (h as RivalSuit).onDestroyed(this.explosions, this.events);
-          this.reactor.feedOvercharge(0.5, 'rivalDefeated', h.pos);
+        } else if (h.kind === 'hammer') {
+          (h as HammerDrone).onDestroyed(this.explosions, this.events);
+          this.reactor.feedOvercharge(0.5, 'hammerDefeated', h.pos);
           this.hitStop?.trigger(0.055, 0.12);
         } else {
           if (h.kind === 'bomber' && (h as Drone).payloadDetonated) {
@@ -765,12 +765,12 @@ export class Combat {
       this.group.remove(this.boss.mesh);
       this.boss = null;
     }
-    if (this.rival && (this.rival.crashed || this.rival.pos.y < -50)) {
-      this.rival.disposeFlares(this.group);
-      this.group.remove(this.rival.mesh);
-      const idx = this.hostiles.indexOf(this.rival);
+    if (this.hammer && (this.hammer.crashed || this.hammer.pos.y < -50)) {
+      this.hammer.disposeFlares(this.group);
+      this.group.remove(this.hammer.mesh);
+      const idx = this.hostiles.indexOf(this.hammer);
       if (idx >= 0) this.hostiles.splice(idx, 1);
-      this.rival = null;
+      this.hammer = null;
     }
     for (let i = this.ships.length - 1; i >= 0; i--) {
       const f = this.ships[i];
@@ -1072,7 +1072,7 @@ export class Combat {
     for (const s of this.sams) if (s.alive && s.track > 0.5) yield s.pos;
     for (const f of this.ships) if (!f.sinking) yield* f.trackers();
     if (this.boss && !this.boss.falling) yield* this.boss.trackers();
-    if (this.rival && this.rival.alive && (this.rival.chargingBeam || this.rival.firingBeam)) yield this.rival.pos;
+    if (this.hammer && this.hammer.alive && (this.hammer.chargingBeam || this.hammer.firingBeam)) yield this.hammer.pos;
     yield* this.netTrackers;
   }
 }

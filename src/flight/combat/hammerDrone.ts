@@ -9,43 +9,43 @@ import { beam, box, frustum, glowMaterial, loft, merge, paint, type V3 } from '.
 import type { DamageKind, Decoy, Hostile, PlayerTarget } from './types';
 
 /**
- * Supersonic Rival Powered-Armor Boss ("RIVAL ACE"): a rogue prototype
- * powered-armour pilot built to match the Mark III in speed and lethality,
+ * Supersonic Hammer Drone boss ("HAMMER DRONE"): an unmanned Hammer Industries
+ * powered-armour drone built to match the Mark III in speed and lethality,
  * but cast in conventional titanium-steel rather than a gold-titanium alloy.
  *
- * Flies like a peer armoured pilot: high-G banking turns, supersonic boost
+ * Flies like a peer armoured suit: high-G banking turns, supersonic boost
  * dashes leaving Mach vapour bursts, defensive break turns with countermeasure
  * flares that decoy player seekers, twin palm repulsor streaks, shoulder
  * micro-missile pairs, and a telegraphed crimson-amber chest Unibeam sweep.
  *
- * Signature tactical counter: lure him above 8,800 m. Without gold-titanium
- * anti-icing, his actuators freeze solid at icing >= 1, cutting his boots for
+ * Signature tactical counter: lure it above 8,800 m. Without gold-titanium
+ * anti-icing, its actuators freeze solid at icing >= 1, cutting its boots for
  * a 6-second helpless tumble at 2× damage vulnerability (or shattering on
  * ground/ocean impact).
  */
 
-export const RIVAL_MAX_HP = 1200;
-export const RIVAL_RADIUS = 2.8;
-/** Altitude where the rival's prototype plating begins icing rapidly (m). */
-export const RIVAL_ICING_ALT = 8800;
+export const HAMMER_MAX_HP = 1200;
+export const HAMMER_RADIUS = 2.8;
+/** Altitude where the hammer's prototype plating begins icing rapidly (m). */
+export const HAMMER_ICING_ALT = 8800;
 /** Altitude where JARVIS tips off the player about the alloy weakness (m). */
-export const RIVAL_HINT_ALT = 7600;
+export const HAMMER_HINT_ALT = 7600;
 /** Duration of the frozen actuator stall once icing hits 1 (s). */
-export const RIVAL_STALL_DURATION = 6.0;
+export const HAMMER_STALL_DURATION = 6.0;
 /** Damage multiplier while frozen in an iced stall. */
-export const RIVAL_ICED_DAMAGE_MULT = 2.0;
-/** Telegraphed charge time before the rival's chest Unibeam fires (s). */
-export const RIVAL_BEAM_CHARGE = 1.1;
-/** Active duration of the rival's sweeping chest Unibeam (s). */
-export const RIVAL_BEAM_DURATION = 1.8;
+export const HAMMER_ICED_DAMAGE_MULT = 2.0;
+/** Telegraphed charge time before the hammer's chest Unibeam fires (s). */
+export const HAMMER_BEAM_CHARGE = 1.1;
+/** Active duration of the hammer's sweeping chest Unibeam (s). */
+export const HAMMER_BEAM_DURATION = 1.8;
 /** Cooldown between countermeasure flare salvos (s). */
-export const RIVAL_FLARE_COOLDOWN = 7.0;
+export const HAMMER_FLARE_COOLDOWN = 7.0;
 /** Flight posture in prone supersonic flight (rad; 0 = upright hover/beam stance). */
-export const RIVAL_FLIGHT_POSTURE = 1.42;
+export const HAMMER_FLIGHT_POSTURE = 1.42;
 /** Flight speed envelope (m/s). */
-export const RIVAL_CRUISE_SPEED = 230;
-export const RIVAL_DASH_SPEED = 435;
-const RIVAL_MAX_G = 14;
+export const HAMMER_CRUISE_SPEED = 230;
+export const HAMMER_DASH_SPEED = 435;
+const HAMMER_MAX_G = 14;
 /** Hard minimum clearance above terrain/ocean while alive and powered (m). */
 const MIN_FLOOR_CLEARANCE = 18;
 const REPULSOR_SPEED = 960;
@@ -58,17 +58,17 @@ const BEAM_SWEEP_RATE = 0.52;
  * (position, velocity and acceleration) that holds a steady flyer, or a
  * steady turn, dead on but runs a beat behind a sudden jink (a strafe dash).
  */
-export const RIVAL_TRACK_LAG = 0.4;
+export const HAMMER_TRACK_LAG = 0.4;
 
-export type RivalMode = 'stalk' | 'strafe' | 'dash' | 'evade' | 'beamCharge' | 'beamFire' | 'iced' | 'dying';
+export type HammerMode = 'stalk' | 'strafe' | 'dash' | 'evade' | 'beamCharge' | 'beamFire' | 'iced' | 'dying';
 
-interface RivalBolt {
+interface HammerBolt {
   p: THREE.Vector3;
   v: THREE.Vector3;
   life: number;
 }
 
-interface RivalFlare extends Decoy {
+interface HammerFlare extends Decoy {
   v: THREE.Vector3;
   age: number;
   life: number;
@@ -91,7 +91,7 @@ const PALM_GLOW = new THREE.Color(1.0, 0.38, 0.12);
 const FROST_EMISSIVE = new THREE.Color(0.32, 0.68, 0.95);
 const ZERO_COLOR = new THREE.Color(0x000000);
 
-interface RivalGeo {
+interface HammerGeo {
   torso: THREE.BufferGeometry;
   torsoGlow: THREE.BufferGeometry;
   armL: THREE.BufferGeometry;
@@ -100,14 +100,14 @@ interface RivalGeo {
   armRGlow: THREE.BufferGeometry;
 }
 
-let geoCache: RivalGeo | null = null;
+let geoCache: HammerGeo | null = null;
 
 /**
  * Procedural 2.25 m armoured humanoid silhouette (pelvis at y = 0, boots at
  * y = -1.10, helmet crown at y = +1.15; chest & visor facing +Z). Built once
  * with modelKit and shared across instances.
  */
-function rivalGeometry(): RivalGeo {
+function hammerGeometry(): HammerGeo {
   if (geoCache) return geoCache;
 
   const torso: THREE.BufferGeometry[] = [];
@@ -300,7 +300,7 @@ function glowSpriteTexture(): THREE.Texture {
 }
 
 let sharedGlowMat: THREE.MeshStandardMaterial | null = null;
-function rivalGlowMaterial(): THREE.MeshStandardMaterial {
+function hammerGlowMaterial(): THREE.MeshStandardMaterial {
   return (sharedGlowMat ??= glowMaterial());
 }
 
@@ -319,16 +319,16 @@ const UP = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 const Z_AXIS = new THREE.Vector3(0, 0, 1);
 const ORIGIN = new THREE.Vector3();
-let nextRivalId = 12000;
+let nextHammerId = 12000;
 
-export class RivalSuit implements Hostile {
-  readonly id = nextRivalId++;
-  readonly kind = 'rival' as const;
+export class HammerDrone implements Hostile {
+  readonly id = nextHammerId++;
+  readonly kind = 'hammer' as const;
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
-  readonly radius = RIVAL_RADIUS;
-  readonly maxHp = RIVAL_MAX_HP;
-  hp = RIVAL_MAX_HP;
+  readonly radius = HAMMER_RADIUS;
+  readonly maxHp = HAMMER_MAX_HP;
+  hp = HAMMER_MAX_HP;
   alive = true;
   threatened = 0;
 
@@ -344,16 +344,16 @@ export class RivalSuit implements Hostile {
   /** Remaining frozen stall time (s). */
   iceStallT = 0;
   /** Current AI flight/combat mode. */
-  mode: RivalMode = 'stalk';
+  mode: HammerMode = 'stalk';
   /** Articulated body pitch from upright (0) to prone flight (~1.42 rad). */
-  posture = RIVAL_FLIGHT_POSTURE;
+  posture = HAMMER_FLIGHT_POSTURE;
   /** Cooldown before the next countermeasure flare salvo (s). */
   flareCooldown = 0;
   /** Set once the defeated suit finishes its crash/shatter (Combat removes it). */
   crashed = false;
   /** True if killed by shattering on ground/ocean impact while iced. */
   shattered = false;
-  /** World-space endpoints of the rival's Unibeam (for clash/collision inspection). */
+  /** World-space endpoints of the hammer's Unibeam (for clash/collision inspection). */
   readonly beamFrom = new THREE.Vector3();
   readonly beamEnd = new THREE.Vector3();
   /** Adaptive counter-play telemetry (Pillar 6B): climb lure pressure, missile-spam adaptation, predictive beam & thermal dive. */
@@ -365,9 +365,9 @@ export class RivalSuit implements Hostile {
   private lastThreatened = 0;
   private recentHitT = 99;
   /** Active countermeasure flares (exposed for testing & inspection). */
-  readonly flares: RivalFlare[] = [];
+  readonly flares: HammerFlare[] = [];
   /** Active palm repulsor bolts in flight. */
-  readonly bolts: RivalBolt[] = [];
+  readonly bolts: HammerBolt[] = [];
 
   readonly mesh = new THREE.Group();
   private readonly body = new THREE.Group();
@@ -399,7 +399,7 @@ export class RivalSuit implements Hostile {
   private beamT = 0;
   private beamHitT = 0;
   private readonly beamDir = new THREE.Vector3(0, 0, 1);
-  /** His filtered track of the player (see {@link RIVAL_TRACK_LAG}). */
+  /** His filtered track of the player (see {@link HAMMER_TRACK_LAG}). */
   private readonly trackPos = new THREE.Vector3();
   private readonly trackVel = new THREE.Vector3();
   private readonly trackAcc = new THREE.Vector3();
@@ -429,14 +429,14 @@ export class RivalSuit implements Hostile {
   private readonly _q2 = new THREE.Quaternion();
 
   constructor(at: THREE.Vector3, heading: THREE.Vector3) {
-    this.mesh.name = 'rival-ace';
-    const g = rivalGeometry();
+    this.mesh.name = 'hammer-drone';
+    const g = hammerGeometry();
     this.bodyMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       metalness: 0.65,
       roughness: 0.36,
     });
-    const glowMat = rivalGlowMaterial();
+    const glowMat = hammerGlowMaterial();
 
     this.body.add(new THREE.Mesh(g.torso, this.bodyMat), new THREE.Mesh(g.torsoGlow, glowMat));
 
@@ -505,22 +505,22 @@ export class RivalSuit implements Hostile {
 
     this.pos.copy(at);
     const h = heading.lengthSq() > 1e-4 ? heading.clone().normalize() : new THREE.Vector3(0, 0, -1);
-    this.vel.copy(h).multiplyScalar(RIVAL_CRUISE_SPEED);
+    this.vel.copy(h).multiplyScalar(HAMMER_CRUISE_SPEED);
     this.beamDir.copy(h);
     this.syncTransform(h, 0);
   }
 
   get label(): string {
-    if (this.iced) return 'RIVAL ACE [ICED]';
-    if (this.chargingBeam || this.firingBeam) return 'RIVAL ACE [BEAM]';
-    return 'RIVAL ACE';
+    if (this.iced) return 'HAMMER DRONE [ICED]';
+    if (this.chargingBeam || this.firingBeam) return 'HAMMER DRONE [BEAM]';
+    return 'HAMMER DRONE';
   }
 
   damage(amount: number, at: THREE.Vector3, kind: DamageKind): boolean {
     if (!this.alive) return false;
     void at;
     void kind;
-    const mult = this.iced ? RIVAL_ICED_DAMAGE_MULT : 1;
+    const mult = this.iced ? HAMMER_ICED_DAMAGE_MULT : 1;
     this.hp -= amount * mult;
     this.recentHitT = 0;
     if (this.hp <= 0) {
@@ -555,7 +555,7 @@ export class RivalSuit implements Hostile {
     events.emit('jarvis', {
       text: this.shattered
         ? 'Target plating shattered on impact. Icing problem remains unsolved on their end, sir.'
-        : 'Hostile arc signature extinguished, sir. One of a kind remains accurate.',
+        : 'Hammer drone down, sir. Justin will want a refund.',
     });
   }
 
@@ -568,7 +568,7 @@ export class RivalSuit implements Hostile {
     this.flares.length = 0;
   }
 
-  private setMode(m: RivalMode): void {
+  private setMode(m: HammerMode): void {
     if (this.mode === m) return;
     this.mode = m;
     this.modeT = 0;
@@ -668,7 +668,7 @@ export class RivalSuit implements Hostile {
         this.shattered = true;
         this.damage(this.hp + 1000, this.pos, 'ram');
         this.onDestroyed(explosions, events);
-        events.emit('kill', { at: this.pos, text: 'rival' });
+        events.emit('kill', { at: this.pos, text: 'hammer' });
         this.crashed = true;
         this.mesh.visible = false;
         return;
@@ -703,7 +703,7 @@ export class RivalSuit implements Hostile {
       this.trackVel.copy(player.vel);
       this.trackAcc.set(0, 0, 0);
     } else {
-      const k = 1 - Math.exp(-dt / RIVAL_TRACK_LAG);
+      const k = 1 - Math.exp(-dt / HAMMER_TRACK_LAG);
       const acc = this._trk.copy(player.vel).sub(this.lastPVel).divideScalar(dt);
       this.trackAcc.lerp(acc, k);
       this.trackVel.addScaledVector(this.trackAcc, dt).lerp(player.vel, k);
@@ -745,7 +745,7 @@ export class RivalSuit implements Hostile {
       if (!this.climbWarned) {
         this.climbWarned = true;
         events.emit('jarvis', {
-          text: "He's reading our climb, sir — lining up a predictive unibeam sweep to cut us off! Break and feint!",
+          text: "It's reading our climb, sir — lining up a predictive unibeam sweep to cut us off! Break and feint!",
         });
       }
       return;
@@ -753,7 +753,7 @@ export class RivalSuit implements Hostile {
 
     // ── Agile Suit-Like Flight AI ─────────────────────────────────────
     const want = this._want;
-    let targetSpeed = RIVAL_CRUISE_SPEED;
+    let targetSpeed = HAMMER_CRUISE_SPEED;
     let boosting = false;
     this.thermalBreakActive = false;
 
@@ -766,12 +766,12 @@ export class RivalSuit implements Hostile {
         if (this.pos.y > 7800 && this.icing > 0.35 && this.icing < 0.85 && this.recentHitT > 4.0 && dist > 680) {
           this.thermalBreakActive = true;
           want.y = Math.min(want.y, -Math.max(260, dist * 0.5));
-        } else if (this.pos.y > RIVAL_ICING_ALT && this.icing > 0.15 && this.modeT < 1.8) {
+        } else if (this.pos.y > HAMMER_ICING_ALT && this.icing > 0.15 && this.modeT < 1.8) {
           // If just thawed out above icing altitude, dive out briefly before re-engaging
           want.y = Math.min(want.y, -Math.max(200, dist * 0.45));
         }
         want.normalize();
-        targetSpeed = dist > 1200 ? RIVAL_CRUISE_SPEED * 1.45 : RIVAL_CRUISE_SPEED;
+        targetSpeed = dist > 1200 ? HAMMER_CRUISE_SPEED * 1.45 : HAMMER_CRUISE_SPEED;
         if (dist > 900 && this.dashCooldown <= 0 && player.alive) {
           this.setMode('dash');
           this.dashCooldown = 8 + Math.random() * 4;
@@ -792,7 +792,7 @@ export class RivalSuit implements Hostile {
         const radial = THREE.MathUtils.clamp((dist - 420) / 300, -0.85, 1.0);
         const altErr = THREE.MathUtils.clamp((player.pos.y + Math.sin(t * 1.2 + this.seed) * 90 - this.pos.y) / 220, -0.65, 0.75);
         want.copy(tangent).multiplyScalar(0.85).addScaledVector(horiz, radial).setY(altErr).normalize();
-        targetSpeed = dist < 260 ? RIVAL_CRUISE_SPEED * 0.75 : RIVAL_CRUISE_SPEED * 1.08;
+        targetSpeed = dist < 260 ? HAMMER_CRUISE_SPEED * 0.75 : HAMMER_CRUISE_SPEED * 1.08;
 
         // Transitions: Unibeam clash/sweep, Supersonic dash, or Stalk if separated
         const localSurf = Math.max(ground.surface(this.pos.x, this.pos.z), 0);
@@ -812,7 +812,7 @@ export class RivalSuit implements Hostile {
       case 'dash': {
         // Supersonic Mach 1.28 slash straight past the player with slight offset
         boosting = true;
-        targetSpeed = RIVAL_DASH_SPEED;
+        targetSpeed = HAMMER_DASH_SPEED;
         const side = this._b.set(-toPDir.z * this.orbitDir, 0.08, toPDir.x * this.orbitDir).normalize();
         want.copy(player.pos).addScaledVector(side, 55).sub(this.pos).normalize();
         if (dist < 140 || this.modeT > 3.2) {
@@ -824,7 +824,7 @@ export class RivalSuit implements Hostile {
       case 'evade': {
         // Hard high-G defensive jinking break turn
         boosting = true;
-        targetSpeed = RIVAL_CRUISE_SPEED * 1.38;
+        targetSpeed = HAMMER_CRUISE_SPEED * 1.38;
         const side = this._b.set(-dir.z, 0, dir.x).normalize().multiplyScalar(Math.sin(t * 2.4 + this.seed) >= 0 ? 1 : -1);
         want.copy(dir).addScaledVector(side, 1.8).setY(Math.sin(t * 3.1 + this.seed) * 0.55).normalize();
         if (this.modeT > 2.2 && this.threatened <= 0) {
@@ -843,7 +843,7 @@ export class RivalSuit implements Hostile {
       ground.surface(this.pos.x + this.vel.x * 2.5, this.pos.z + this.vel.z * 2.5),
     );
     const sink = Math.max(0, -this.vel.y) / Math.max(speed, 1);
-    const pullOut = ((speed * speed) / (RIVAL_MAX_G * GRAVITY)) * (1 - Math.sqrt(Math.max(0, 1 - sink * sink)));
+    const pullOut = ((speed * speed) / (HAMMER_MAX_G * GRAVITY)) * (1 - Math.sqrt(Math.max(0, 1 - sink * sink)));
     const clearance = this.pos.y - floor - pullOut * 1.3;
     const safe = 130;
     if (clearance < safe) {
@@ -854,7 +854,7 @@ export class RivalSuit implements Hostile {
     }
 
     // High-G banking flight integration
-    const maxTurnRate = (RIVAL_MAX_G * GRAVITY) / Math.max(speed, 75);
+    const maxTurnRate = (HAMMER_MAX_G * GRAVITY) / Math.max(speed, 75);
     const ang = dir.angleTo(want);
     if (ang > 1e-4) {
       const axis = this._b.crossVectors(dir, want);
@@ -879,7 +879,7 @@ export class RivalSuit implements Hostile {
 
     // Posture smoothly tilts upright in hover vs prone at supersonic speed
     const flightness = THREE.MathUtils.smoothstep(nextSpeed, 25, 160);
-    const targetPosture = THREE.MathUtils.lerp(0.08, RIVAL_FLIGHT_POSTURE, flightness);
+    const targetPosture = THREE.MathUtils.lerp(0.08, HAMMER_FLIGHT_POSTURE, flightness);
     this.posture += (targetPosture - this.posture) * (1 - Math.exp(-dt * 5));
 
     this.syncTransform(dir, this.roll);
@@ -952,7 +952,7 @@ export class RivalSuit implements Hostile {
     events.emit('unibeamCharge', { at: this.pos });
     if (!this.beamWarned) {
       this.beamWarned = true;
-      events.emit('jarvis', { text: 'Watch his chest reactor, sir — he is charging a unibeam! Evade or counter-fire.' });
+      events.emit('jarvis', { text: 'Watch its chest reactor, sir — it is charging a unibeam! Evade or counter-fire.' });
     }
   }
 
@@ -996,7 +996,7 @@ export class RivalSuit implements Hostile {
     this.updatePlumes(t, 0.5, true);
 
     this.chargingBeam = true;
-    this.beamCharge = Math.min(1, this.modeT / RIVAL_BEAM_CHARGE);
+    this.beamCharge = Math.min(1, this.modeT / HAMMER_BEAM_CHARGE);
     this.beamDir.lerp(toPDir, Math.min(1, dt * 4)).normalize();
 
     const chest = this.chestWorldPos(this.beamFrom);
@@ -1016,12 +1016,12 @@ export class RivalSuit implements Hostile {
       particles.emit('ember', from, off.multiplyScalar(-2.4), { scale: 1.4, life: 0.35 });
     }
 
-    if (this.modeT >= RIVAL_BEAM_CHARGE) {
+    if (this.modeT >= HAMMER_BEAM_CHARGE) {
       this.chargingBeam = false;
       this.firingBeam = true;
       this.mode = 'beamFire';
       this.modeT = 0;
-      this.beamT = RIVAL_BEAM_DURATION;
+      this.beamT = HAMMER_BEAM_DURATION;
       this.beamHitT = 0;
       // Slight initial offset so the player sees the sweep coming
       const right = this._v.crossVectors(this.beamDir, UP);
@@ -1129,16 +1129,16 @@ export class RivalSuit implements Hostile {
   ): void {
     void ground;
     void explosions;
-    // Tip off the pilot as the rival climbs high chasing them
-    if (!this.icingHinted && (this.pos.y >= RIVAL_ICING_ALT || (this.pos.y >= RIVAL_HINT_ALT && player.pos.y >= RIVAL_HINT_ALT + 200))) {
+    // Tip off the pilot as the hammer climbs high chasing them
+    if (!this.icingHinted && (this.pos.y >= HAMMER_ICING_ALT || (this.pos.y >= HAMMER_HINT_ALT && player.pos.y >= HAMMER_HINT_ALT + 200))) {
       this.icingHinted = true;
       events.emit('jarvis', {
-        text: "He's following us up, sir — his alloy isn't gold-titanium. Push past 9,000 metres!",
+        text: "It's following us up, sir — Hammer's alloy isn't gold-titanium. Push past 9,000 metres!",
       });
     }
 
-    if (this.pos.y > RIVAL_ICING_ALT) {
-      const excess = THREE.MathUtils.clamp((this.pos.y - RIVAL_ICING_ALT) / 700, 0, 1.5);
+    if (this.pos.y > HAMMER_ICING_ALT) {
+      const excess = THREE.MathUtils.clamp((this.pos.y - HAMMER_ICING_ALT) / 700, 0, 1.5);
       const rate = 0.22 + 0.35 * excess;
       this.icing = Math.min(1, this.icing + dt * rate);
     } else if (!this.iced) {
@@ -1170,7 +1170,7 @@ export class RivalSuit implements Hostile {
       this.beamCharge = 0;
       this.reactorGlare.visible = false;
       this.reactorHalo.visible = false;
-      this.iceStallT = RIVAL_STALL_DURATION;
+      this.iceStallT = HAMMER_STALL_DURATION;
       this.mode = 'iced';
       this.modeT = 0;
       this.tumblePitch = this.mesh.rotation.x;
@@ -1178,15 +1178,15 @@ export class RivalSuit implements Hostile {
       this.tumbleRoll = this.mesh.rotation.z;
       particles.burst('vapor', this.pos, 18, 16, undefined, 1, { scale: 1.3, color: FROST_EMISSIVE });
       events.emit('jarvis', {
-        text: 'His actuators are frozen solid, sir! Six seconds before thaw — light him up!',
+        text: 'Its actuators are frozen solid, sir! Six seconds before thaw — light it up!',
       });
     }
   }
 
   /** Eject countermeasure flares to decoy incoming player seekers. */
   popFlares(missiles: Missiles, particles: Particles, events: EventBus, fxParent: THREE.Object3D = this.mesh.parent ?? this.mesh): number {
-    // Under repeated missile spam (missileAdapt >= 1.4), Rival tightens flare cadence down to 4.5 s
-    this.flareCooldown = this.missileAdapt >= 1.4 ? Math.max(4.5, RIVAL_FLARE_COOLDOWN - (this.missileAdapt - 1) * 1.4) : RIVAL_FLARE_COOLDOWN;
+    // Under repeated missile spam (missileAdapt >= 1.4), Hammer tightens flare cadence down to 4.5 s
+    this.flareCooldown = this.missileAdapt >= 1.4 ? Math.max(4.5, HAMMER_FLARE_COOLDOWN - (this.missileAdapt - 1) * 1.4) : HAMMER_FLARE_COOLDOWN;
     const speed = this.vel.length();
     const back = speed > 2 ? this._a.copy(this.vel).divideScalar(-speed) : new THREE.Vector3(0, 0, -1);
     const right = this._b.crossVectors(UP, back);
@@ -1218,7 +1218,7 @@ export class RivalSuit implements Hostile {
       sprite.scale.setScalar(2.4);
       fxParent.add(sprite);
 
-      const flare: RivalFlare = {
+      const flare: HammerFlare = {
         pos: at,
         heat: 1,
         v,

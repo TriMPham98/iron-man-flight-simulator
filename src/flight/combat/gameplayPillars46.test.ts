@@ -13,7 +13,7 @@ import { BOMB_BAY_CRIT_MULT, BOMB_CHAIN_RADIUS } from './drones';
 import type { SurfaceQuery } from './explosions';
 import { CIWS_L3_RANGE, CIWS_L5_RANGE } from './houseCiws';
 import { HOT_SWAP_AUTO_R, HOUSE_PARTY_KEY } from './houseParty';
-import { RIVAL_FLARE_COOLDOWN, RIVAL_ICING_ALT, RivalSuit } from './rivalSuit';
+import { HAMMER_FLARE_COOLDOWN, HAMMER_ICING_ALT, HammerDrone } from './hammerDrone';
 import type { PlayerTarget } from './types';
 
 // Headless canvas stub for glow/flare textures
@@ -276,7 +276,7 @@ describe('Pillar 4B — House Party Protocol (Autonomous Wingmen + Mid-Air Hot-S
   });
 });
 
-describe('Pillar 6B — Enemy Polish (Bomber Payload Chain-Detonations & Rival Ace Counter-Play)', () => {
+describe('Pillar 6B — Enemy Polish (Bomber Payload Chain-Detonations & Hammer drone Counter-Play)', () => {
   it('opens bomber belly bomb bay on approach, applies 1.75× crit damage, and chain-detonates nearby escorts', () => {
     const h = makeHarness();
     const bomber = h.combat.spawnDrone(new THREE.Vector3(HOME.x + 900, 560, HOME.y), new THREE.Vector3(-1, 0, 0), 'bomber');
@@ -313,39 +313,39 @@ describe('Pillar 6B — Enemy Polish (Bomber Payload Chain-Detonations & Rival A
     expect(u.state.rd).toBe(AWARD.payloadDetonation + 15);
   });
 
-  it('Rival Ace adapts to predictable climb lures with a predictive Unibeam and tightens flares against missile spam', () => {
+  it('Hammer drone adapts to predictable climb lures with a predictive Unibeam and tightens flares against missile spam', () => {
     const h = makeHarness();
-    const rival = new RivalSuit(new THREE.Vector3(0, 5400, 600), new THREE.Vector3(0, 0.4, -0.9));
+    const hammer = new HammerDrone(new THREE.Vector3(0, 5400, 600), new THREE.Vector3(0, 0.4, -0.9));
     const player: PlayerTarget = {
       pos: new THREE.Vector3(0, 5600, 0),
       vel: new THREE.Vector3(0, 65, 0),
       alive: true,
       hit: vi.fn(),
     };
-    (rival as unknown as { beamCooldown: number }).beamCooldown = 1.5;
+    (hammer as unknown as { beamCooldown: number }).beamCooldown = 1.5;
 
     // Sustained climb lure triggers predictive climb-cut Unibeam + JARVIS warning
     let t = 0;
-    for (let i = 0; i < 160 && !rival.predictiveBeam; i++) {
+    for (let i = 0; i < 160 && !hammer.predictiveBeam; i++) {
       t += 1 / 60;
       player.pos.addScaledVector(player.vel, 1 / 60);
-      rival.update(1 / 60, t, player, h.ground, h.combat.missiles, h.particles, h.combat.streaks, h.combat.explosions, h.events);
+      hammer.update(1 / 60, t, player, h.ground, h.combat.missiles, h.particles, h.combat.streaks, h.combat.explosions, h.events);
     }
-    expect(rival.predictiveBeam).toBe(true);
-    expect(rival.chargingBeam).toBe(true);
+    expect(hammer.predictiveBeam).toBe(true);
+    expect(hammer.chargingBeam).toBe(true);
     expect(h.log.some((e) => e.kind === 'jarvis' && e.text?.includes('predictive unibeam'))).toBe(true);
 
-    // Repeated missile spam tightens Rival flare cooldown below stock RIVAL_FLARE_COOLDOWN
-    const r2 = new RivalSuit(new THREE.Vector3(0, 600, 500), new THREE.Vector3(0, 0, -1));
+    // Repeated missile spam tightens Hammer flare cooldown below stock HAMMER_FLARE_COOLDOWN
+    const r2 = new HammerDrone(new THREE.Vector3(0, 600, 500), new THREE.Vector3(0, 0, -1));
     r2.missileAdapt = 2.2;
     r2.popFlares(h.combat.missiles, h.particles, h.events);
-    expect(r2.flareCooldown).toBeLessThan(RIVAL_FLARE_COOLDOWN - 1.0);
+    expect(r2.flareCooldown).toBeLessThan(HAMMER_FLARE_COOLDOWN - 1.0);
 
     // Unpressured high-altitude icing triggers thermal-break dive
-    const r3 = new RivalSuit(new THREE.Vector3(0, RIVAL_ICING_ALT - 200, 900), new THREE.Vector3(0, 0.2, -1));
+    const r3 = new HammerDrone(new THREE.Vector3(0, HAMMER_ICING_ALT - 200, 900), new THREE.Vector3(0, 0.2, -1));
     r3.icing = 0.5;
     r3.mode = 'stalk';
-    const farPlayer: PlayerTarget = { pos: new THREE.Vector3(0, RIVAL_ICING_ALT + 200, 0), vel: new THREE.Vector3(0, 0, 0), alive: true, hit: vi.fn() };
+    const farPlayer: PlayerTarget = { pos: new THREE.Vector3(0, HAMMER_ICING_ALT + 200, 0), vel: new THREE.Vector3(0, 0, 0), alive: true, hit: vi.fn() };
     (r3 as unknown as { beamCooldown: number }).beamCooldown = 99;
     r3.update(1 / 60, 1, farPlayer, h.ground, h.combat.missiles, h.particles, h.combat.streaks, h.combat.explosions, h.events);
     expect(r3.thermalBreakActive).toBe(true);

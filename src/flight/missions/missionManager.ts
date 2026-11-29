@@ -11,79 +11,79 @@ import {
   type MissionId,
   type MissionInstance,
   type MissionTelemetry,
-  type RivalHostile,
+  type HammerHostile,
 } from './types';
 
 /**
- * Rival Suit Duel mission:
- * Launches the Supersonic Rival Ace directly via `combat.spawnRival()` and
+ * Hammer Drone mission:
+ * Launches the Supersonic Hammer drone directly via `combat.spawnHammer()` and
  * tracks its health, Unibeam charge warnings, and high-altitude icing state.
  */
-export const RIVAL_DEF: MissionDefinition = {
-  id: 'rival',
+export const HAMMER_DEF: MissionDefinition = {
+  id: 'hammer',
   code: 'OP-04',
-  title: 'RIVAL SUIT DUEL',
+  title: 'HAMMER DRONE',
   subtitle: 'IRON VS. IRON',
   summary:
-    'Intercept a supersonic rogue powered-armour ace over the Malibu coast. Outfly its twin repulsors and unibeam — or lure it past its high-altitude icing ceiling.',
+    'Intercept a supersonic Hammer Industries combat drone over the Malibu coast. Outfly its twin repulsors and unibeam — or lure it past its high-altitude icing ceiling.',
   rewardLabel: '350 R&D',
   difficulty: 'EXTREME',
 };
 
-export const RIVAL_CLEAR_REWARD = 350;
+export const HAMMER_CLEAR_REWARD = 350;
 /** Seconds a victory / failed debrief banner stays up before returning to free flight. */
 export const MISSION_DEBRIEF_SECONDS = 4.5;
 
-export const MISSIONS: readonly MissionDefinition[] = [RESCUE_DEF, CRUISE_DEF, STEALTH_DEF, RIVAL_DEF];
+export const MISSIONS: readonly MissionDefinition[] = [RESCUE_DEF, CRUISE_DEF, STEALTH_DEF, HAMMER_DEF];
 
-/** Whether the Rival Ace spawner is available on `Combat`. */
-export function isRivalAvailable(combat: MissionCombatAdapter): boolean {
-  return typeof combat.spawnRival === 'function';
+/** Whether the Hammer drone spawner is available on `Combat`. */
+export function isHammerAvailable(combat: MissionCombatAdapter): boolean {
+  return typeof combat.spawnHammer === 'function';
 }
 
-export class RivalDuelMission implements MissionInstance {
-  readonly def = RIVAL_DEF;
+export class HammerDroneMission implements MissionInstance {
+  readonly def = HAMMER_DEF;
   outcome: 'active' | 'victory' | 'failed' = 'active';
 
-  rival: RivalHostile | null = null;
+  hammer: HammerHostile | null = null;
   unavailable = false;
   private rewardAwarded = 0;
   private resultSummary = '';
 
   start(ctx: MissionContext): void {
     this.outcome = 'active';
-    this.rival = null;
+    this.hammer = null;
     this.unavailable = false;
     this.rewardAwarded = 0;
     this.resultSummary = '';
 
-    if (typeof ctx.combat.spawnRival !== 'function') {
+    if (typeof ctx.combat.spawnHammer !== 'function') {
       this.unavailable = true;
       this.outcome = 'failed';
-      this.resultSummary = 'RIVAL ACE MODULE STANDBY — NOT YET INTEGRATED';
+      this.resultSummary = 'HAMMER DRONE MODULE STANDBY — NOT YET INTEGRATED';
       ctx.playCue?.('warning');
       ctx.events.emit('jarvis', {
-        text: 'Rival Ace intercept telemetry is offline, sir — awaiting rival suit module integration.',
+        text: 'Hammer drone intercept telemetry is offline, sir — awaiting drone module integration.',
       });
       return;
     }
 
-    this.rival = ctx.combat.spawnRival(ctx.model.pos);
+    this.hammer = ctx.combat.spawnHammer(ctx.model.pos);
     ctx.playCue?.('start');
     ctx.events.emit('jarvis', {
-      text: 'Rogue powered-armour signature inbound at supersonic speed, sir! Watch for its unibeam — or test its alloy at high altitude.',
+      text: 'Hammer drone inbound at supersonic speed, sir! Watch for its unibeam — or test its alloy at high altitude.',
     });
   }
 
   update(_dt: number, ctx: MissionContext, _controls: MissionControls): MissionTelemetry {
-    const r = this.rival;
+    const r = this.hammer;
     if (this.outcome === 'active' && r && !r.alive) {
       this.outcome = 'victory';
-      this.rewardAwarded = RIVAL_CLEAR_REWARD;
-      ctx.awardRd(RIVAL_CLEAR_REWARD, 'RIVAL ACE DEFEATED');
+      this.rewardAwarded = HAMMER_CLEAR_REWARD;
+      ctx.awardRd(HAMMER_CLEAR_REWARD, 'HAMMER DRONE DEFEATED');
       ctx.playCue?.('success');
-      this.resultSummary = `RIVAL ACE NEUTRALIZED · +${RIVAL_CLEAR_REWARD} R&D`;
-      ctx.events.emit('jarvis', { text: 'Rogue armour neutralized, sir. Only one Iron Man in this sky.' });
+      this.resultSummary = `HAMMER DRONE NEUTRALIZED · +${HAMMER_CLEAR_REWARD} R&D`;
+      ctx.events.emit('jarvis', { text: 'Hammer drone neutralized, sir. Only one Iron Man in this sky.' });
     }
 
     const hp01 = r && r.maxHp > 0 ? Math.max(0, r.hp / r.maxHp) : 0;
@@ -97,28 +97,28 @@ export class RivalDuelMission implements MissionInstance {
       phase: this.outcome === 'active' ? 'active' : this.outcome,
       objective:
         this.outcome === 'victory'
-          ? 'RIVAL ACE DEFEATED'
+          ? 'HAMMER DRONE DEFEATED'
           : this.unavailable
-            ? 'RIVAL MODULE STANDBY'
-            : 'NEUTRALIZE RIVAL ARMORED ACE',
+            ? 'HAMMER MODULE STANDBY'
+            : 'NEUTRALIZE THE HAMMER DRONE',
       subObjective:
         this.outcome !== 'active'
           ? this.resultSummary
           : iced
-            ? 'RIVAL ICED OUT — PRESS THE ATTACK (2× DAMAGE)!'
+            ? 'DRONE ICED OUT — PRESS THE ATTACK (2× DAMAGE)!'
             : 'ENGAGE OR LURE ABOVE 8,800 M TO FREEZE ITS ALLOY',
       timerSec: null,
-      warning: chargingBeam ? 'RIVAL UNIBEAM CHARGING — EVADE!' : null,
+      warning: chargingBeam ? 'DRONE UNIBEAM CHARGING — EVADE!' : null,
       badge:
         this.outcome === 'active' && r
           ? iced
-            ? { text: 'RIVAL FROZEN', tone: 'cyan' }
+            ? { text: 'DRONE FROZEN', tone: 'cyan' }
             : { text: '1V1 DUEL', tone: 'red' }
           : null,
       meter:
         this.outcome === 'active' && r
           ? {
-              label: `${r.label ?? 'RIVAL ACE'} · ARMOUR`,
+              label: `${r.label ?? 'HAMMER DRONE'} · ARMOUR`,
               value: hp01,
               tone: hp01 < 0.3 ? 'amber' : 'red',
               detail: `${Math.ceil(hp01 * 100)}%`,
@@ -128,8 +128,8 @@ export class RivalDuelMission implements MissionInstance {
         this.outcome === 'active' && r && r.alive
           ? [
               {
-                id: `rival-${r.id}`,
-                label: r.label ?? 'RIVAL ACE',
+                id: `hammer-${r.id}`,
+                label: r.label ?? 'HAMMER DRONE',
                 pos: r.pos.clone(),
                 color: 'red',
                 pulse: true,
@@ -143,8 +143,8 @@ export class RivalDuelMission implements MissionInstance {
   }
 
   cleanup(ctx: MissionContext): void {
-    if (this.rival && this.rival.alive) {
-      const r = this.rival;
+    if (this.hammer && this.hammer.alive) {
+      const r = this.hammer;
       r.alive = false;
       r.mode = 'dying';
       r.crashed = true;
@@ -155,7 +155,7 @@ export class RivalDuelMission implements MissionInstance {
       }
       unregisterHostile(ctx.combat, r);
     }
-    this.rival = null;
+    this.hammer = null;
   }
 }
 
@@ -167,8 +167,8 @@ function createMission(id: MissionId): MissionInstance {
       return new CruiseMissileMission();
     case 'stealth':
       return new StealthStrikeMission();
-    case 'rival':
-      return new RivalDuelMission();
+    case 'hammer':
+      return new HammerDroneMission();
   }
 }
 
@@ -211,9 +211,9 @@ export class MissionManager {
     return this.latestTelemetry;
   }
 
-  /** Whether the optional Rival Ace module is present on Combat. */
-  get rivalAvailable(): boolean {
-    return isRivalAvailable(this.ctx.combat);
+  /** Whether the optional Hammer drone module is present on Combat. */
+  get hammerAvailable(): boolean {
+    return isHammerAvailable(this.ctx.combat);
   }
 
   /** Launch a standalone mission (cleanly replacing any active one). */
@@ -231,7 +231,7 @@ export class MissionManager {
     const mission = createMission(id);
     mission.start(this.ctx);
 
-    // If a mission failed immediately on start (e.g. Rival module not yet wired),
+    // If a mission failed immediately on start (e.g. Hammer module not yet wired),
     // restore wave spawning right away and show a brief debrief toast.
     if (mission.outcome !== 'active') {
       this.latestTelemetry = mission.update(0, this.ctx, { vertical: 0, boost: false, brake: false, pressed: new Set() });

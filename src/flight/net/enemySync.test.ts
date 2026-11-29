@@ -122,7 +122,7 @@ describe('Shared fight: host enemies, guest puppets', () => {
     expect(other.hp).toBe(hp);
   });
 
-  it('mirrors frigates, the dreadnought and the rival, part by part', () => {
+  it('mirrors frigates, the dreadnought and the hammer, part by part', () => {
     const host = makeCombat();
     const guest = makeCombat();
     const hs = new EnemySync(host);
@@ -131,7 +131,7 @@ describe('Shared fight: host enemies, guest puppets', () => {
     gs.reset('guest');
     const f = host.spawnFrigate();
     const boss = host.spawnBoss();
-    const rival = host.spawnRival();
+    const hammer = host.spawnHammer();
     const tick = () => {
       step(host, 1 / 30);
       const out = hs.update(1 / 30, true);
@@ -142,11 +142,11 @@ describe('Shared fight: host enemies, guest puppets', () => {
     for (let i = 0; i < 6; i++) tick();
     expect(guest.ships.length).toBe(1);
     expect(guest.boss).not.toBeNull();
-    expect(guest.rival).not.toBeNull();
+    expect(guest.hammer).not.toBeNull();
     const gf = guest.ships[0];
     expect(gf.mesh.position.distanceTo(f.mesh.position)).toBeLessThan(5);
     expect(guest.boss!.mesh.position.distanceTo(boss.mesh.position)).toBeLessThan(20);
-    expect(guest.rival!.pos.distanceTo(rival.pos)).toBeLessThan(40);
+    expect(guest.hammer!.pos.distanceTo(hammer.pos)).toBeLessThan(40);
     // Parts ride the mirrored hull
     expect(gf.parts[0].pos.distanceTo(f.parts[0].pos)).toBeLessThan(5);
 
@@ -160,10 +160,10 @@ describe('Shared fight: host enemies, guest puppets', () => {
     for (let i = 0; i < 4; i++) tick();
     expect(gf.radar.alive).toBe(false);
 
-    // The host drops the rival: it leaves the guest's sky too
-    host.removeBody(rival);
+    // The host drops the hammer: it leaves the guest's sky too
+    host.removeBody(hammer);
     for (let i = 0; i < 30; i++) tick();
-    expect(guest.rival).toBeNull();
+    expect(guest.hammer).toBeNull();
   });
 
   it('starts and clears every host wave on the guest too (its banner, payout and wave record)', () => {

@@ -14,7 +14,7 @@ import { HitStop } from './hitStop';
 import { ACTION_KEYS, type Controls } from './input';
 import { REACTOR_KEYS } from './reactorPower';
 
-// Headless canvas stub for glow/flare textures used by Missiles, PlayerWeapons, RivalSuit
+// Headless canvas stub for glow/flare textures used by Missiles, PlayerWeapons, HammerDrone
 const ctx2d = new Proxy({}, { get: () => () => ({ addColorStop() {} }) });
 vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx2d }) });
 

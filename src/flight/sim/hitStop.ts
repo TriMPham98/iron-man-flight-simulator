@@ -6,7 +6,7 @@ export const DEFAULT_HITSTOP_SCALE = 0.12;
 
 /**
  * Brief micro hit-stop / time-scale dip for major combat impacts
- * (Dreadnought core destruction, Rival Suit takedown, Dive-Slam kills, Hot-Swap catches).
+ * (Dreadnought core destruction, Hammer drone takedown, Dive-Slam kills, Hot-Swap catches).
  */
 export class HitStop {
   /** Remaining real-time seconds of active micro hit-stop. */

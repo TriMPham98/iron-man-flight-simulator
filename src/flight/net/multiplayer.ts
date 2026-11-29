@@ -48,7 +48,7 @@ const HIT_HZ = 20;
 /**
  * A duel hit, from the damage the shooter's weapons deal an enemy to the
  * armour points it takes off the other pilot (their suit is 100 points; the
- * rival ace this sim's weapons are tuned against has 1200): a repulsor bolt
+ * Hammer drone this sim's weapons are tuned against has 1200): a repulsor bolt
  * ≈ 4.5, a seeker ≈ 11, a second of unibeam ≈ 14.
  */
 export const DUEL_DAMAGE = 0.09;
@@ -181,7 +181,7 @@ export class MultiplayerSession {
     const hidden = new THREE.Vector3(0, -1e6, 0);
     this.duelFoe = {
       id: -7001,
-      kind: 'rival',
+      kind: 'hammer',
       get label() {
         return self.peer?.callsign ?? 'PILOT';
       },
@@ -218,7 +218,7 @@ export class MultiplayerSession {
     // Never scored here (their sim lands their hits), only painted and chased
     this.duelSelf = {
       id: -7002,
-      kind: 'rival',
+      kind: 'hammer',
       get pos() {
         return game.model.pos;
       },
@@ -561,7 +561,7 @@ export class MultiplayerSession {
     const down = !!this.peer?.down;
     if (down && !this.peerWasDown) {
       this.duelScore.me++;
-      this.game.events.emit('kill', { at: this.duelFoe.pos, text: 'rival' });
+      this.game.events.emit('kill', { at: this.duelFoe.pos, text: 'hammer' });
       this.game.events.emit('jarvis', { text: `${name} is down, sir. Splash one. ${this.scoreLine()}` });
       this.notify();
     }

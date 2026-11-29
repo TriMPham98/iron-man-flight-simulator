@@ -622,7 +622,7 @@ export class MissionHud {
       .map((d: MissionDefinition, i: number) => {
         const isRunning = activeId === d.id;
         const isCleared = this.manager.completed.has(d.id);
-        const standby = d.id === 'rival' && !this.manager.rivalAvailable;
+        const standby = d.id === 'hammer' && !this.manager.hammerAvailable;
         const diffCls = d.difficulty === 'EXTREME' ? ' extreme' : '';
         return `<div class="mh-item${i === this.selectedIndex ? ' selected' : ''}${isRunning ? ' running' : ''}" data-mission-id="${d.id}" tabindex="0">
           <div class="mh-item-top">

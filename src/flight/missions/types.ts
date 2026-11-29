@@ -6,7 +6,7 @@ import type { Hostile, HouseTarget, PlayerTarget } from '../combat/types';
 import type { Particles } from '../fx/particles';
 import type { EventBus } from '../sim/events';
 
-export type MissionId = 'rescue' | 'cruise' | 'stealth' | 'rival';
+export type MissionId = 'rescue' | 'cruise' | 'stealth' | 'hammer';
 
 export type MissionPhase = 'briefing' | 'active' | 'victory' | 'failed';
 
@@ -85,8 +85,8 @@ export interface MissionWorldView {
   isWater(x: number, z: number): boolean;
 }
 
-/** Typed Rival Ace handle satisfied by `RivalSuit` (and lightweight test mocks). */
-export interface RivalHostile extends Hostile {
+/** Typed Hammer drone handle satisfied by `HammerDrone` (and lightweight test mocks). */
+export interface HammerHostile extends Hostile {
   iced?: boolean;
   chargingBeam?: boolean;
   firingBeam?: boolean;
@@ -98,7 +98,7 @@ export interface RivalHostile extends Hostile {
 
 /**
  * Clean typed slice of Combat that missions interact with, including the
- * integrated `spawnRival` hook from `Combat`.
+ * integrated `spawnHammer` hook from `Combat`.
  */
 export interface MissionCombatAdapter {
   wavesEnabled: boolean;
@@ -111,7 +111,7 @@ export interface MissionCombatAdapter {
   readonly playerTarget: PlayerTarget;
   readonly house: HouseTarget;
   spawnDrone(at: THREE.Vector3, heading: THREE.Vector3, type?: DroneType): Drone;
-  spawnRival?: (near?: THREE.Vector3) => RivalHostile;
+  spawnHammer?: (near?: THREE.Vector3) => HammerHostile;
 }
 
 export type MissionCue = 'start' | 'warning' | 'lock' | 'ping' | 'success' | 'fail';
