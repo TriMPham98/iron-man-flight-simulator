@@ -349,6 +349,8 @@ html.tc-touch .mp-drawer { background: rgba(2, 8, 16, 0.86); }
   letter-spacing: 0.16em;
 }
 .mp-room-code {
+  flex-shrink: 0;
+  white-space: nowrap;
   color: var(--mp-cyan);
   font-size: 13px;
   letter-spacing: 0.22em;
@@ -654,7 +656,7 @@ export class MultiplayerHud {
           <div class="mp-grid2">
             <button type="button" class="mp-choice${s.backend === 'websocket' ? ' on' : ''}" data-act="backend" data-val="websocket">
               <div class="mp-choice-title">ONLINE (WS)</div>
-              <div class="mp-choice-sub">Relay server or <code>npm run mp:dev</code></div>
+              <div class="mp-choice-sub">Room relay on this server, or a deployed one</div>
             </button>
             <button type="button" class="mp-choice${s.backend === 'local' ? ' on' : ''}" data-act="backend" data-val="local">
               <div class="mp-choice-title">LOCAL 2-TAB</div>

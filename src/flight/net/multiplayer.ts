@@ -365,6 +365,12 @@ export class MultiplayerSession {
     u.searchParams.set('suit', this.suit === 'ironman' ? 'warmachine' : 'ironman');
     if (this.backend === 'local') u.searchParams.set('mp', 'local');
     else u.searchParams.delete('mp');
+    // A localhost link means nothing on the second pilot's computer; point it at this machine's LAN address
+    // (the relay resolves to ws://<that host>:8787). LOCAL 2-TAB stays same-browser, so it keeps localhost.
+    const lanHost = import.meta.env.VITE_DEV_LAN_HOST;
+    if (this.backend !== 'local' && lanHost && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) {
+      u.hostname = lanHost;
+    }
     return u.toString();
   }
 
@@ -646,7 +652,8 @@ export class MultiplayerSession {
     t.onStatus = (status, detail) => {
       this.status = status;
       this.statusDetail = detail ?? status.toUpperCase();
-      if (status === 'disconnected' || status === 'error') {
+      // Any lost link (including a retrying one) drops the peer; the relay re-announces them on rejoin
+      if (status !== 'connected') {
         this.clearPeer();
       }
       this.notify();

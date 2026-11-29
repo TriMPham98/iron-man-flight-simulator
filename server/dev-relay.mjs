@@ -4,11 +4,12 @@
  * multiplayer on localhost without needing Wrangler or any npm packages.
  *
  * Implements the exact same `/room/:code` protocol as `server/worker.ts`.
- * Run with: `npm run mp:dev` (listens on ws://localhost:8787).
+ * `npm run dev` hosts it on Vite's own port (see vite.config.ts); `npm run mp:dev` runs it alone on ws://localhost:8787.
  */
 
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const MAX_PLAYERS = 2;
@@ -111,26 +112,21 @@ function consumeFrames(client, onMessage, onClose) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  if (url.pathname === '/health' || url.pathname === '/') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, service: 'stark-mp-dev', rooms: rooms.size, maxPlayers: MAX_PLAYERS }));
-    return;
-  }
-  res.writeHead(404);
-  res.end('Not found');
-});
-
-server.on('upgrade', (req, socket) => {
+/**
+ * Handle a WebSocket upgrade for `/room/:code`. Returns false (socket untouched) for any other path, so the
+ * relay can share an HTTP server with Vite, whose HMR socket upgrades on the same port.
+ * @param {http.IncomingMessage} req
+ * @param {import('node:net').Socket} socket
+ */
+function handleRoomUpgrade(req, socket) {
   const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
   const match = url.pathname.match(/^\/room\/([^/]+)$/);
+  if (!match) return false;
   const key = req.headers['sec-websocket-key'];
-  if (!match || !key) {
+  if (!key) {
     socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
     socket.destroy();
-    return;
+    return true;
   }
 
   const code = sanitizeRoom(decodeURIComponent(match[1]));
@@ -253,8 +249,47 @@ server.on('upgrade', (req, socket) => {
 
   socket.on('close', cleanup);
   socket.on('error', cleanup);
+  return true;
+}
+
+/**
+ * Serve rooms at `/room/:code` on an existing HTTP server (Vite's dev/preview server), so the game and relay
+ * share one origin and one port: LAN guests, tunnels and firewalls only ever see the page's port.
+ * @param {http.Server} httpServer
+ */
+export function attachRelay(httpServer) {
+  httpServer.on('upgrade', (req, socket) => {
+    handleRoomUpgrade(req, socket);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+  if (url.pathname === '/health' || url.pathname === '/') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, service: 'stark-mp-dev', rooms: rooms.size, maxPlayers: MAX_PLAYERS }));
+    return;
+  }
+  res.writeHead(404);
+  res.end('Not found');
 });
 
-server.listen(PORT, () => {
-  console.log(`[stark-mp-dev] WebSocket room relay listening on ws://localhost:${PORT}`);
+server.on('upgrade', (req, socket) => {
+  if (!handleRoomUpgrade(req, socket)) {
+    socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    socket.destroy();
+  }
 });
+
+// Standalone relay (`npm run mp:dev`) for pages served by something other than Vite; open them with
+// `?server=ws://<host>:8787`. `npm run dev` / `vite preview` host the relay themselves via attachRelay().
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  server.on('error', (err) => {
+    console.error(`[stark-mp-dev] ${err.code === 'EADDRINUSE' ? `port ${PORT} already in use` : err.message}`);
+    process.exit(1);
+  });
+  server.listen(PORT, () => {
+    console.log(`[stark-mp-dev] WebSocket room relay listening on ws://localhost:${PORT}`);
+  });
+}
