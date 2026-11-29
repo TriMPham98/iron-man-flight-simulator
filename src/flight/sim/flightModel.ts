@@ -160,6 +160,13 @@ export const POUND_SPEED_MIN = 190;
 const POUND_SPEED_MAX = 340;
 /** How hard the guidance bends the path onto the line at the target (m/s², ~26 g: a cruise straight down in about a second). */
 const POUND_ACC = 260;
+/**
+ * Rolling onto its back for a pound's pull, the most it pushes (g, out of
+ * the belly) and pulls across the wing until it's rolled round: roll, then pull.
+ */
+const POUND_PUSH_G = 0.5;
+/** How quick the body rolls its back onto a pound's pull (rad/s). */
+const POUND_ROLL_RATE = 4.5;
 /** Gives up a pound that hasn't hit in this long (s). */
 const POUND_TIMEOUT = 14;
 /** Palm jets braking (X) against the travel (m/s²). */
@@ -463,6 +470,12 @@ export class FlightModel {
   private readonly poundIn: FlightInput = EMPTY_INPUT();
   private poundSpeed = 0;
   private poundT = 0;
+  /** The pull (felt, across the path) the pound's guidance wants: what the back rolls onto. */
+  private readonly poundPull = new THREE.Vector3();
+  /** The way a pound's roll is going (±1; 0 = not rolling), held past the seam half a roll off. */
+  private poundRollDir = 0;
+  private readonly _pb = new THREE.Vector3();
+  private readonly _ps = new THREE.Vector3();
   /** The pilot's input as auto-land's boosted leg flies it. */
   private readonly homeIn = EMPTY_INPUT();
   /** The pilot's input as auto-land's run-in flies it, and the heading it faces the pad on (rad). */
@@ -538,6 +551,8 @@ export class FlightModel {
     this.poundTarget = this.poundAt.copy(at);
     this.poundSpeed = clamp(this.speed, POUND_SPEED_MIN, POUND_SPEED_MAX);
     this.poundT = 0;
+    this.poundPull.set(0, 0, 0);
+    this.poundRollDir = 0;
   }
 
   cancelPound(): void {
@@ -894,6 +909,9 @@ export class FlightModel {
       // — the long axis — is the vertical: a bank into the turn there
       // spun the suit round away from the aim, onto its reciprocal)
       wantRoll = 0;
+    } else if (pound) {
+      // (a pound rolls itself, onto its back for the pull: see below)
+      wantRoll = 0;
     } else if (fl > 0.2 && Math.abs(input.lateral) > 0.05) {
       wantRoll = input.lateral * 3.4 * fl;
     } else if (nearVertical) {
@@ -1223,6 +1241,7 @@ export class FlightModel {
       acc.copy(to.normalize()).multiplyScalar(this.poundSpeed).sub(this.vel).multiplyScalar(6);
       const al = acc.length();
       if (al > POUND_ACC) acc.multiplyScalar(POUND_ACC / al);
+      this.rollThenPull(acc, speed);
     }
     this.vel.addScaledVector(acc, dt);
     if (dashing) {
@@ -1254,8 +1273,11 @@ export class FlightModel {
     // quicker than the attitude loop would turn it nose-down
     if (pound && this.speed > 1) {
       const head = this._t.set(0, 1, 0).applyQuaternion(this.bodyQuaternion(this._q));
-      const swing = this._q2.setFromUnitVectors(head, this._n.copy(this.vel).normalize());
+      // (slow, onto the line at the target: the path's not yet going there)
+      const onto = this._n.copy(pound).sub(this.pos).normalize().lerp(this._v.copy(this.vel).normalize(), smooth(20, 60, this.speed)).normalize();
+      const swing = this._q2.setFromUnitVectors(head, onto);
       this.q.premultiply(swing.slerp(this._qId, 1 - approach(dt, 0.12))).normalize();
+      this.rollOntoPull(dt);
     }
     this.collide(input);
     this.syncGait(dt);
@@ -1498,6 +1520,71 @@ export class FlightModel {
     // (down no faster than it can stop, easing onto the touchdown sink)
     vy = Math.max(vy, -Math.max(AUTOLAND_SINK, Math.min(h * 1.8, Math.sqrt(2 * AUTOLAND_SINK_DECEL * Math.max(0, h)))));
     out.y = Math.max((vy - this.vel.y) * 4, -GRAVITY * (1 - AUTOLAND_LIFT));
+  }
+
+  /**
+   * A pound bends its path down onto the target as a jet would, never on a
+   * push: out of level flight the turn down was all out of the belly, a −15
+   * to −20 g bunt. Keep the guidance's turn (in place) to a pull out of the
+   * back, {@link POUND_PUSH_G} at most the other way and {@link ROLL_PULL_G}
+   * across the wing while {@link rollOntoPull} rolls the back round onto it —
+   * inverted, then pulled through, for a dive out of level flight.
+   */
+  private rollThenPull(acc: THREE.Vector3, speed: number): void {
+    const body = this.bodyQuaternion(this._q);
+    // Slow, it's the boots driving it, not a pull on the air: no quicker
+    // down than a fall until it's tipped over head first (stood upright and
+    // driven down, the feet took a −4 g push)
+    const k = smooth(20, 60, speed);
+    if (k < 1) {
+      const head = this._pb.set(0, 1, 0).applyQuaternion(body);
+      const ph = acc.dot(head) + GRAVITY * head.y;
+      if (ph < -POUND_PUSH_G * GRAVITY) acc.addScaledVector(head, (-POUND_PUSH_G * GRAVITY - ph) * (1 - k));
+    }
+    if (k <= 0) {
+      this.poundPull.set(0, 0, 0);
+      return;
+    }
+    const vDir = this._t.copy(this.vel).divideScalar(speed);
+    // The felt pull it wants, square to the path
+    const pull = this.poundPull.copy(acc);
+    pull.y += GRAVITY;
+    pull.addScaledVector(vDir, -pull.dot(vDir));
+    const back = this._pb.set(0, 0, -1).applyQuaternion(body);
+    back.addScaledVector(vDir, -back.dot(vDir));
+    if (back.lengthSq() < 1e-6) return;
+    back.normalize();
+    const side = this._ps.crossVectors(vDir, back);
+    const pb = pull.dot(back);
+    const ps = pull.dot(side);
+    const cap = ROLL_PULL_G * GRAVITY;
+    acc.addScaledVector(back, (Math.max(pb, -POUND_PUSH_G * GRAVITY) - pb) * k);
+    acc.addScaledVector(side, (clamp(ps, -cap, cap) - ps) * k);
+  }
+
+  /** Pounding, roll the back round the long axis onto the pull the guidance wants. */
+  private rollOntoPull(dt: number): void {
+    const pull = this.poundPull;
+    const pl = pull.length();
+    const w = smooth(0.5 * GRAVITY, 1.5 * GRAVITY, pl);
+    if (w <= 0) {
+      this.poundRollDir = 0;
+      return;
+    }
+    const body = this.bodyQuaternion(this._q);
+    const head = this._t.set(0, 1, 0).applyQuaternion(body);
+    const back = this._pb.set(0, 0, -1).applyQuaternion(body);
+    const goal = this._ps.copy(pull).addScaledVector(head, -pull.dot(head));
+    if (goal.lengthSq() < 1e-6) return;
+    goal.normalize();
+    let err = Math.atan2(this._n.crossVectors(back, goal).dot(head), back.dot(goal));
+    // Half a roll off (a dive out of level flight) either way round will do:
+    // keep on the way it set off, not dither on the seam
+    if (Math.abs(err) > 2.6 && this.poundRollDir) err = this.poundRollDir * Math.abs(err);
+    if (Math.abs(err) > 0.3) this.poundRollDir = Math.sign(err);
+    else if (Math.abs(err) < 0.05) this.poundRollDir = 0;
+    const step = Math.sign(err) * Math.min(POUND_ROLL_RATE * dt, Math.abs(err) * approach(dt, 0.08)) * w;
+    this.q.premultiply(this._q2.setFromAxisAngle(head, step)).normalize();
   }
 
   /** A ground pound flies itself: nose on the target, the boost lit, the stick let go. */

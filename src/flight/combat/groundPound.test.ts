@@ -23,7 +23,7 @@ const target = (kind: HostileKind, x: number, z: number): Hostile => ({
   damage: () => false,
 });
 
-/** Pounds the target from (0, alt, 0): cruising level along +Z, or from a hover. Tracks how head-first it went in. */
+/** Pounds the target from (0, alt, 0): cruising level along +Z, or from a hover. Tracks how head-first it went in, and the least g it pulled. */
 function pound(alt: number, at: THREE.Vector3, cruise = true) {
   const m = new FlightModel(flat);
   m.pos.set(0, alt, 0);
@@ -43,17 +43,19 @@ function pound(alt: number, at: THREE.Vector3, cruise = true) {
   let hit = false;
   let t = 0;
   let headLast = 0;
+  let gMin = Infinity;
   const head = new THREE.Vector3();
   for (; t < 10 && contact === 'none'; t += 1 / 120) {
     head.set(0, 1, 0).applyQuaternion(m.bodyQuaternion());
     if (m.speed > 1) headLast = head.dot(m.vel) / m.speed;
     m.step(1 / 120, input);
+    gMin = Math.min(gMin, m.gLoad);
     if (m.contact !== 'none') {
       contact = m.contact;
       hit = m.poundHit;
     }
   }
-  return { m, contact, hit, t, headLast };
+  return { m, contact, hit, t, headLast, gMin };
 }
 
 describe('ground pound', () => {
@@ -62,14 +64,16 @@ describe('ground pound', () => {
     ['steep and off to the side', 600, -100, 200, true],
     ['low and close', 150, 200, 300, true],
     ['from a hover', 300, 60, 80, false],
+    ['long and shallow', 350, 0, 700, true],
   ])('dives head first onto the target and lands it as a pound: %s', (_name, alt, x, z, cruise) => {
     const at = new THREE.Vector3(x, 0, z);
-    const { m, contact, hit, t, headLast } = pound(alt, at, cruise);
+    const { m, contact, hit, t, headLast, gMin } = pound(alt, at, cruise);
     expect(contact).toBe('heroLanding');
     expect(hit).toBe(true);
     expect(Math.hypot(m.pos.x - at.x, m.pos.z - at.z)).toBeLessThan(5);
     expect(t).toBeLessThan(5); // driven in, not floated down
     expect(headLast).toBeGreaterThan(0.95); // the head leads the way in
+    expect(gMin).toBeGreaterThan(-1); // rolled over and pulled down onto it, never pushed
     expect(m.poundTarget).toBeNull();
   });
 
