@@ -34,8 +34,7 @@ Open two browser tabs to `http://localhost:5173/flight.html`, press **M** (Multi
 
 ## Reconnects
 
-A client whose link drops retries on its own (up to 10 times, backing off) and
+A client whose link drops retries on its own (up to 12 times, backing off) and
 asks for its old seat with `/room/CODE?rejoin=<its id>`. `worker.ts` hands the
 seat back (same id, role and suit) and tells the other pilot `peerUpdated`, not
-`peerLeft`. `dev-relay.mjs` doesn't do the seat swap: locally a reconnect is an
-ordinary join, so it only succeeds while the room has a free seat.
+`peerLeft`. `dev-relay.mjs` (the relay `npm run dev` hosts) does the same.

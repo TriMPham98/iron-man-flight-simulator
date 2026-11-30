@@ -3,8 +3,8 @@
  * Zero-dependency local WebSocket room relay for testing Iron Man + War Machine
  * multiplayer on localhost without needing Wrangler or any npm packages.
  *
- * Implements the same `/room/:code` protocol as `server/worker.ts`, except the
- * `?rejoin=` seat swap (see README: a reconnect here is an ordinary join).
+ * Implements the same `/room/:code` protocol as `server/worker.ts`, including
+ * the `?rejoin=<id>` seat swap for a pilot whose link dropped.
  * `npm run dev` hosts it on Vite's own port (see vite.config.ts); `npm run mp:dev` runs it alone on ws://localhost:8787.
  */
 
@@ -136,10 +136,24 @@ function handleRoomUpgrade(req, socket) {
     room = { code, startedAt: Date.now(), clients: new Set() };
     rooms.set(code, room);
   }
+  // A pilot whose link dropped comes back for their own seat: the old socket
+  // may not have closed yet (a dead connection can linger), so it is let go
+  // quietly (no peerLeft) and the pilot keeps id, role, suit and callsign
+  const rejoin = url.searchParams.get('rejoin');
+  const stale = rejoin ? [...room.clients].find((c) => c.id === rejoin) : undefined;
+  if (stale) {
+    stale.closed = true;
+    room.clients.delete(stale);
+    try {
+      stale.socket.destroy();
+    } catch {
+      /* already gone */
+    }
+  }
   if (room.clients.size >= MAX_PLAYERS) {
     socket.write('HTTP/1.1 409 Conflict\r\nContent-Type: text/plain\r\n\r\nRoom full');
     socket.destroy();
-    return;
+    return true;
   }
 
   const accept = crypto.createHash('sha1').update(key + WS_GUID).digest('base64');
@@ -153,17 +167,18 @@ function handleRoomUpgrade(req, socket) {
 
   const existing = [...room.clients];
   const host = existing.find((c) => c.role === 'host');
-  const role = host ? 'guest' : 'host';
+  // (a rejoin keeps its seat, unless the other pilot was handed the host's while it was away)
+  const role = stale && !(stale.role === 'host' && host) ? stale.role : host ? 'guest' : 'host';
   const defaultSuit = role === 'guest' && host?.suit === 'ironman' ? 'warmachine' : 'ironman';
 
   /** @type {Client} */
   const client = {
     socket,
-    id: crypto.randomUUID().slice(0, 8),
+    id: stale?.id ?? crypto.randomUUID().slice(0, 8),
     role,
-    suit: defaultSuit,
-    mode: host?.mode ?? 'coop',
-    callsign: defaultSuit === 'warmachine' ? 'RHODES' : 'STARK',
+    suit: stale?.suit ?? defaultSuit,
+    mode: stale?.mode ?? host?.mode ?? 'coop',
+    callsign: stale?.callsign ?? (defaultSuit === 'warmachine' ? 'RHODES' : 'STARK'),
     buf: Buffer.alloc(0),
     closed: false,
   };
@@ -181,7 +196,7 @@ function handleRoomUpgrade(req, socket) {
   });
 
   for (const other of existing) {
-    sendJson(other, { type: 'peerJoined', peer: peerPublic(client) });
+    sendJson(other, stale ? { type: 'peerUpdated', peer: peerPublic(client) } : { type: 'peerJoined', peer: peerPublic(client) });
   }
 
   const cleanup = () => {
