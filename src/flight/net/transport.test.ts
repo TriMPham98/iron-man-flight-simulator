@@ -95,4 +95,15 @@ describe('WebSocketTransport reconnect', () => {
     expect(FakeSocket.all).toHaveLength(before);
     expect(t2.status).toBe('disconnected');
   });
+
+  it('takes its own seat back after the link drops', () => {
+    const t = new WebSocketTransport();
+    t.connect(opts);
+    last().emit('open');
+    last().emit('message', { data: JSON.stringify({ type: 'welcome', id: 'me42', room: 'STARK1', role: 'host', suit: 'ironman', mode: 'coop', peers: [], worldTime: 0 }) });
+    last().emit('close', { code: 1006 });
+    expect(t.status).toBe('connecting');
+    vi.advanceTimersByTime(500);
+    expect(last().url).toBe('ws://relay.test/room/STARK1?rejoin=me42');
+  });
 });

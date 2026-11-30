@@ -67,9 +67,10 @@ export function resolveServerBaseUrl(override?: string): string | null {
   return null;
 }
 
-function toWsUrl(base: string, room: string): string {
+function toWsUrl(base: string, room: string, rejoin = ''): string {
   const wsBase = base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://');
-  return `${wsBase}/room/${encodeURIComponent(sanitizeRoomCode(room) || 'MALIBU')}`;
+  const url = `${wsBase}/room/${encodeURIComponent(sanitizeRoomCode(room) || 'MALIBU')}`;
+  return rejoin ? `${url}?rejoin=${encodeURIComponent(rejoin)}` : url;
 }
 
 /** A socket that has not opened by now is treated as lost (firewalls that drop packets never send a refusal). */
@@ -102,8 +103,11 @@ export class WebSocketTransport implements NetTransport {
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastPongAt = 0;
   private opts: ConnectOptions | null = null;
-  private url = '';
+  private base = '';
+  /** Our id in the room, so a reconnect takes back our own seat (same id, role and suit). */
+  private selfId = '';
   private failures = 0;
+  private lastTick = 0;
   private readonly retryNow = () => {
     if (this.retryTimer !== null) {
       clearTimeout(this.retryTimer);
@@ -120,7 +124,8 @@ export class WebSocketTransport implements NetTransport {
       return;
     }
     this.opts = opts;
-    this.url = toWsUrl(base, opts.room);
+    this.base = base;
+    this.selfId = '';
     this.endpointLabel = base.replace(/^(wss?|https?):\/\//, '');
     this.failures = 0;
     if (typeof window !== 'undefined') window.addEventListener('online', this.retryNow);
@@ -137,7 +142,7 @@ export class WebSocketTransport implements NetTransport {
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(this.url);
+      ws = new WebSocket(toWsUrl(this.base, opts.room, this.selfId));
     } catch (err) {
       this.opts = null;
       this.setStatus('error', err instanceof Error ? err.message : 'WEBSOCKET INIT FAILED');
@@ -174,6 +179,7 @@ export class WebSocketTransport implements NetTransport {
         } catch {
           return;
         }
+        if (parsed.type === 'welcome') this.selfId = parsed.id;
         if (parsed.type === 'pong') {
           this.lastPongAt = performance.now();
           const rtt = Math.max(0, Math.round(performance.now() - parsed.t));
@@ -252,8 +258,15 @@ export class WebSocketTransport implements NetTransport {
     this.stopPing();
     this.lastPongAt = performance.now();
     this.sendControl({ type: 'ping', t: performance.now() });
+    this.lastTick = performance.now();
     this.pingTimer = setInterval(() => {
-      if (this.ws && performance.now() - this.lastPongAt > PONG_TIMEOUT_MS) {
+      // A page that was frozen (building a suit, compiling shaders, in the
+      // background) heard nothing because it wasn't listening: start the
+      // silence count over rather than calling a live link dead
+      const now = performance.now();
+      if (now - this.lastTick > 4000) this.lastPongAt = now;
+      this.lastTick = now;
+      if (this.ws && now - this.lastPongAt > PONG_TIMEOUT_MS) {
         this.drop(this.ws);
         return;
       }
