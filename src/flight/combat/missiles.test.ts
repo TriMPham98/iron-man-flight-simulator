@@ -101,3 +101,59 @@ describe('strafe-dash repulsor bloom', () => {
     spy.mockRestore();
   });
 });
+
+describe('scaled enemy seekers and flare resistance', () => {
+  it('supports custom speed, turn, and clamped flareResist on launch', () => {
+    const ms = missiles();
+    ms.launch({
+      team: 'enemy',
+      from: v(0, 200, 300),
+      vel: v(0, 0, -100),
+      target: player,
+      speed: 480,
+      turn: 31,
+      flareResist: 0.45,
+    });
+    ms.launch({
+      team: 'enemy',
+      from: v(0, 200, 300),
+      vel: v(0, 0, -100),
+      target: player,
+      flareResist: 1.5,
+    });
+    expect(ms.live[0].speed).toBe(480);
+    expect(ms.live[0].turn).toBe(31);
+    expect(ms.live[0].flareResist).toBe(0.45);
+    expect(ms.live[1].flareResist).toBe(0.85);
+  });
+
+  it('reduces offerDecoy and offerBloom pull probability according to flareResist', () => {
+    const ms = missiles();
+    const suit: PlayerTarget = { pos: v(0, 500, 0), vel: v(0, 0, 0), alive: true, hit() {} };
+    // Base offerDecoy threshold is 0.62; with flareResist = 0.5 effective threshold is 0.31
+    ms.launch({ team: 'enemy', from: v(0, 500, 200), vel: v(0, 0, -340), target: suit, flareResist: 0.5, coast: 0 });
+    ms.launch({ team: 'enemy', from: v(0, 500, -200), vel: v(0, 0, 340), target: suit, flareResist: 0, coast: 0 });
+    const flare = { pos: v(5, 500, 0), heat: 1 };
+
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.4);
+    ms.offerDecoy(flare, suit.pos);
+    // 0.4 >= 0.31 -> flare-resistant missile keeps tracking suit; 0.4 < 0.62 -> baseline missile is decoyed
+    expect(ms.live[0].target).toBe(suit);
+    expect(ms.live[1].target).toBe(flare);
+
+    // For offerBloom: chance=0.8 with flareResist=0.6 -> effective chance = 0.8 * (1 - 0.3) = 0.56
+    ms.live[0].age = 0.1;
+    ms.live[0].pos.set(0, 500, 80);
+    const bloom = { pos: v(-1.2, 500, 0), heat: 2 };
+    ms.live[0].flareResist = 0.6;
+    spy.mockReturnValue(0.65);
+    expect(ms.offerBloom(bloom, suit.pos, suit.vel)).toBe(0);
+    expect(ms.live[0].target).toBe(suit);
+
+    // Still pulls on well-timed dodge below effective chance (0.5 < 0.56)
+    spy.mockReturnValue(0.5);
+    expect(ms.offerBloom(bloom, suit.pos, suit.vel)).toBe(1);
+    expect(ms.live[0].target).toBe(bloom);
+    spy.mockRestore();
+  });
+});

@@ -65,3 +65,16 @@ export interface HouseTarget {
   /** `damage`: the share of the house a hit on it takes (0–1; a launcher's round when not given). */
   struck(at: THREE.Vector3, damage?: number): void;
 }
+
+/** Per-wave / difficulty scaling multipliers applied to enemy units and ordnance. */
+export interface EnemyScale {
+  hp?: number;
+  damage?: number;
+  missileSpeed?: number;
+  missileTurn?: number;
+  fireRate?: number;
+  spread?: number;
+  houseDamage?: number;
+  flareResist?: number;
+  bossResist?: number;
+}
