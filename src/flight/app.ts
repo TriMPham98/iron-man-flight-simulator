@@ -768,6 +768,7 @@ export class FlightApp {
         else if (cue === 'fail') this.cue('deepBoom', 0.7);
       },
     });
+    this.missions.difficulty = screens.settings.difficulty;
     this.scene.add(this.missions.group);
 
     const closeDrawer = () => {

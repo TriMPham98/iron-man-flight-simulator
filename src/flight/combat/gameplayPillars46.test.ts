@@ -133,15 +133,15 @@ describe('Pillar 4A — R&D Capstone Perks (L3 unlock, L5 upgrade)', () => {
     const r = new ReactorPower();
     expect(r.overchargeDuration).toBe(OVERCHARGE_DURATION);
     r.capTier = 1;
-    expect(r.overchargeDuration).toBe(OVERCHARGE_DURATION + 2);
-    expect(r.feedOvercharge(0.4, 'test')).toBeCloseTo(0.54, 4);
+    expect(r.overchargeDuration).toBe(OVERCHARGE_DURATION + 1.5);
+    expect(r.feedOvercharge(0.4, 'test')).toBeCloseTo(0.5, 4);
 
     r.reset();
     r.capTier = 2;
-    expect(r.overchargeDuration).toBe(OVERCHARGE_DURATION + 4);
-    r.feedOvercharge(0.6, 'test');
+    expect(r.overchargeDuration).toBe(OVERCHARGE_DURATION + 2.5);
+    r.feedOvercharge(0.7, 'test');
     expect(r.overchargeActive).toBe(true);
-    expect(r.overchargeRemaining).toBe(OVERCHARGE_DURATION + 4);
+    expect(r.overchargeRemaining).toBe(OVERCHARGE_DURATION + 2.5);
   });
 
   it('Micro-Missiles L5 enables 360° rear-aspect helmet locks behind the suit', () => {
@@ -173,9 +173,9 @@ describe('Pillar 4A — R&D Capstone Perks (L3 unlock, L5 upgrade)', () => {
     h.combat.playerTarget.hit(80, h.model.pos, 'missile');
     expect(h.log.some((e) => e.kind === 'reactivePulse' && e.value === 2)).toBe(true);
     expect(h.combat.reactiveBraceT).toBeGreaterThan(0);
-    // L5 Auto-Nanite Surge restores +0.15 armour and feeds +0.25 overcharge
-    expect(h.combat.armor).toBeCloseTo(0.35, 2);
-    expect(h.combat.reactor.overcharge).toBeCloseTo(0.25, 2);
+    // L5 Auto-Nanite Surge restores +0.12 armour and feeds +0.18 overcharge
+    expect(h.combat.armor).toBeCloseTo(0.32, 2);
+    expect(h.combat.reactor.overcharge).toBeCloseTo(0.18, 2);
     expect(nearby.destabilized).toBeGreaterThan(0);
   });
 

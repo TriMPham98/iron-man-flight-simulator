@@ -42,7 +42,7 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
   const makeMockApp = (
     touch: boolean,
     initialQuality: Quality,
-    opts: { initialDifficulty?: DifficultyId; withSetDifficulty?: boolean } = {},
+    opts: { initialDifficulty?: DifficultyId } = {},
   ) => {
     let listener: ((s: Settings) => void) | null = null;
     const settings: Settings = {
@@ -57,10 +57,12 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
       showFps: true,
       uiScale: 1,
     };
-    const combat =
-      opts.withSetDifficulty === false
-        ? { difficulty: 'standard' as DifficultyId }
-        : { difficulty: 'standard' as DifficultyId, setDifficulty: vi.fn((d: DifficultyId) => { combat.difficulty = d; }) };
+    const combat = {
+      difficulty: 'standard' as DifficultyId,
+      setDifficulty: vi.fn((d: DifficultyId) => {
+        combat.difficulty = d;
+      }),
+    };
     const upgrades = { rdMultiplier: 1 };
     const missions = { difficulty: 'standard' as DifficultyId };
     const calls = {
@@ -200,13 +202,5 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
     expect(upgrades.rdMultiplier).toBe(1);
     expect(missions.difficulty).toBe('standard');
     expect(combat.setDifficulty).toHaveBeenCalledWith('standard');
-  });
-
-  it('falls back to setting combat.difficulty directly when setDifficulty is not present', () => {
-    const { combat, upgrades, missions, setDifficulty } = makeMockApp(false, 'high', { withSetDifficulty: false });
-    setDifficulty('ace');
-    expect(combat.difficulty).toBe('ace');
-    expect(upgrades.rdMultiplier).toBe(1.6);
-    expect(missions.difficulty).toBe('ace');
   });
 });

@@ -232,7 +232,7 @@ export class EnemySync {
     for (const f of c.ships) add(f, NetBodyClass.FRIGATE, !f.sunk, 0);
     if (c.boss) add(c.boss, NetBodyClass.BOSS, !c.boss.gone, 0);
     if (c.tank) add(c.tank, NetBodyClass.TANK, !c.tank.dead, 0);
-    if (c.hammer) add(c.hammer, NetBodyClass.HAMMER, c.hammer.alive, c.hammer.hp);
+    for (const h of c.hammers) add(h, NetBodyClass.HAMMER, h.alive, h.hp);
     return { t: this.clock, wave: c.wave, houseHp: c.houseHp, bodies };
   }
 
@@ -283,7 +283,7 @@ export class EnemySync {
       case NetBodyClass.TANK:
         return c.spawnTank();
       case NetBodyClass.HAMMER:
-        return c.spawnHammer(b.pos);
+        return c.spawnHammer(b.pos, undefined, true);
     }
     return null;
   }
@@ -293,7 +293,7 @@ export class EnemySync {
     if (body instanceof Frigate) return c.ships.includes(body);
     if (body instanceof Dreadnought) return c.boss === body;
     if (body instanceof SiegeTank) return c.tank === body;
-    if (body instanceof HammerDrone) return c.hammer === body;
+    if (body instanceof HammerDrone) return c.hammers.includes(body);
     if (body instanceof SamSite) return c.sams.includes(body);
     return c.drones.includes(body);
   }

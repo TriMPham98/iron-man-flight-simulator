@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { MINI_ROCKETS } from '../../animation/flightCheck';
 import { RESERVES, type Combat } from '../combat/combat';
-import type { DifficultyId } from '../combat/difficulty';
 import { LAUNCHER_PER_ARM } from '../combat/playerWeapons';
 import { isAircraft } from '../combat/types';
 import type { SimEvent } from '../sim/events';
@@ -3699,7 +3698,7 @@ export class Hud {
     const alive = c.hostiles.filter((h) => h.alive).length;
     const due = c.autoWaveIn;
     const prompt = !duel && !alive && c.waveReady;
-    const diff = (c as { difficulty?: DifficultyId }).difficulty ?? 'standard';
+    const diff = c.difficulty ?? 'standard';
     const diffTier = !duel && diff !== 'standard' ? diff : null;
     const HOUSE_H = 40 * s;
     const DIFF_H = diffTier ? 17 * s : 0;

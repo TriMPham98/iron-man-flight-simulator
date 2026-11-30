@@ -9,8 +9,9 @@ import type { Suit } from '../../suit/Suit';
 import { HOME, type Heightfield } from '../world/heightfield';
 import { strikeMarks, structureTop } from '../world/house';
 import { CloseQuarters } from './closeQuarters';
+import { DIFFICULTY, waveScaling, type DifficultyId } from './difficulty';
 import { Dreadnought, type BossPart } from './dreadnought';
-import { BOMB_CHAIN_DAMAGE, BOMB_CHAIN_RADIUS, Drone, Guns, JAM_RANGE, type DroneType } from './drones';
+import { ARMORED_JAM_FLOOR, BOMB_CHAIN_DAMAGE, BOMB_CHAIN_RADIUS, Drone, Guns, JAM_RANGE, type DroneType } from './drones';
 import { Explosions, type SurfaceQuery } from './explosions';
 import { Frigate, type ShipPart } from './frigate';
 import { HouseCiws } from './houseCiws';
@@ -21,7 +22,7 @@ import { PlayerWeapons } from './playerWeapons';
 import { HammerDrone } from './hammerDrone';
 import { SamSite, samSites } from './sams';
 import { SiegeTank, type TankPart } from './siegeTank';
-import type { Hostile, HouseTarget, PlayerTarget } from './types';
+import type { EnemyScale, Hostile, HouseTarget, PlayerTarget } from './types';
 import { STOCK_SPEC, type SuitSpec } from '../sim/upgrades';
 import { ReactorPower } from '../sim/reactorPower';
 import { emitOverchargeArcs } from './laserCutterFx';
@@ -67,6 +68,8 @@ const MAX_SCORCH = 24;
 /** How long a burnt-out launcher stays where it died (s), and the most left lying about. */
 const WRECK_LIFE = 50;
 const MAX_WRECKS = 6;
+/** Minimum effective incoming damage multiplier after armour, shields, and reactive brace stacking. */
+export const MIN_DAMAGE_TAKEN = 0.38;
 
 let scorchMat: THREE.MeshStandardMaterial | null = null;
 const SCORCH_GEO = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -123,8 +126,12 @@ export class Combat {
   readonly ships: Frigate[] = [];
   /** The dreadnought, while there is one. */
   boss: Dreadnought | null = null;
+  /** Active Hammer Drones (single in standard waves, up to two in compound endgame waves). */
+  readonly hammers: HammerDrone[] = [];
   /** The supersonic hammer powered-armour ace, while there is one. */
-  hammer: HammerDrone | null = null;
+  get hammer(): HammerDrone | null {
+    return this.hammers.find((h) => h.alive) ?? this.hammers[0] ?? null;
+  }
   /** The siege tank, while there is one (its wreck too, until it burns out). */
   tank: SiegeTank | null = null;
   readonly hostiles: Hostile[] = [];
@@ -228,7 +235,7 @@ export class Combat {
       this.houseCiws.group,
     );
     this.group.name = 'combat';
-    this.samSpots = samSites(field, HOME, 6, 3);
+    this.samSpots = samSites(field, HOME, 10, 3);
     this.house = { marks: strikeMarks(field), struck: (at, damage) => this.houseStruck(at, damage ?? SAM_DAMAGE) };
     const self = this;
     this.player = {
@@ -240,7 +247,8 @@ export class Combat {
       hit(amount: number, at: THREE.Vector3, kind: 'bullet' | 'missile' | 'beam') {
         if (self.down > 0) return;
         const brace = self.reactiveBraceT > 0 ? 0.55 : 1;
-        self.armor = Math.max(0, self.armor - (amount * self.spec.damageTaken * self.reactor.modifiers.damageTaken * brace) / 100);
+        const effTaken = Math.max(MIN_DAMAGE_TAKEN, self.spec.damageTaken * self.reactor.modifiers.damageTaken * brace);
+        self.armor = Math.max(0, self.armor - (amount * effTaken) / 100);
         let absorbed = 0;
         if (kind === 'beam') {
           // Absorbing the Hammer drone's Unibeam in SHIELDS mode rapidly surges the 400% capacitor
@@ -289,6 +297,23 @@ export class Combat {
 
   /** The pilot can call waves (off for scripted runs). */
   wavesEnabled = true;
+  /** Active combat difficulty profile. */
+  difficulty: DifficultyId = 'standard';
+
+  /** Switch combat difficulty and announce the threat profile over JARVIS. */
+  setDifficulty(d: DifficultyId): void {
+    if (this.difficulty === d) return;
+    this.difficulty = d;
+    const p = DIFFICULTY[d];
+    this.events.emit('jarvis', {
+      text:
+        d === 'ace'
+          ? 'Ace combat protocols active, sir. Expect elite airwings and compound assaults.'
+          : d === 'veteran'
+            ? 'Veteran threat profile active, sir. Hostile formations will hit harder.'
+            : `Threat profile returned to ${p.label.toLowerCase()}, sir.`,
+    });
+  }
 
   /** A wave can be called now: the sky is clear and the suit is up. */
   get waveReady(): boolean {
@@ -350,11 +375,11 @@ export class Combat {
     this.boss = null;
     if (this.tank) this.group.remove(this.tank.mesh);
     this.tank = null;
-    if (this.hammer) {
-      this.hammer.disposeFlares(this.group);
-      this.group.remove(this.hammer.mesh);
-      this.hammer = null;
+    for (const h of this.hammers) {
+      h.disposeFlares(this.group);
+      this.group.remove(h.mesh);
     }
+    this.hammers.length = 0;
     this.drones.length = this.sams.length = this.ships.length = this.hostiles.length = 0;
   }
 
@@ -364,8 +389,8 @@ export class Combat {
   }
 
   /** One drone at a point, flying a heading (scripted encounters, the dreadnought's hangar). */
-  spawnDrone(at: THREE.Vector3, heading: THREE.Vector3, type: DroneType = 'drone'): Drone {
-    const d = new Drone(at, heading, type);
+  spawnDrone(at: THREE.Vector3, heading: THREE.Vector3, type: DroneType = 'drone', scale?: EnemyScale): Drone {
+    const d = new Drone(at, heading, type, scale);
     d.mode = 'attack';
     this.drones.push(d);
     this.hostiles.push(d);
@@ -375,8 +400,8 @@ export class Combat {
   }
 
   /** A frigate on patrol offshore of the suit (or of another stretch of coast). */
-  spawnFrigate(near: THREE.Vector3 = this.model.pos): Frigate {
-    const f = new Frigate(this.field, near);
+  spawnFrigate(near: THREE.Vector3 = this.model.pos, scale?: EnemyScale): Frigate {
+    const f = new Frigate(this.field, near, scale);
     this.ships.push(f);
     this.hostiles.push(...f.parts);
     hazeAll(f.mesh, this.hazeUniforms);
@@ -385,10 +410,14 @@ export class Combat {
   }
 
   /** The dreadnought, in off the sea toward the house (one at a time). */
-  spawnBoss(): Dreadnought {
+  spawnBoss(scale?: EnemyScale): Dreadnought {
     if (this.boss) return this.boss;
     // (a puppet's hangar launches a dud: the host's drones come in its snapshots)
-    const b = new Dreadnought(HOME, (at, heading) => (this.puppet ? Object.assign(new Drone(at, heading), { alive: false }) : this.spawnDrone(at, heading)));
+    const b = new Dreadnought(
+      HOME,
+      (at, heading) => (this.puppet ? Object.assign(new Drone(at, heading, 'drone', scale), { alive: false }) : this.spawnDrone(at, heading, 'drone', scale)),
+      scale,
+    );
     this.boss = b;
     this.hostiles.push(...b.parts);
     hazeAll(b.mesh, this.hazeUniforms);
@@ -397,10 +426,10 @@ export class Combat {
   }
 
   /** The siege tank, in over the hills from inland toward the house (one at a time). */
-  spawnTank(): SiegeTank {
+  spawnTank(scale?: EnemyScale): SiegeTank {
     if (this.tank && !this.tank.dead) return this.tank;
     if (this.tank) this.group.remove(this.tank.mesh);
-    const k = new SiegeTank(this.field, HOME);
+    const k = new SiegeTank(this.field, HOME, scale);
     this.tank = k;
     this.hostiles.push(...k.parts);
     hazeAll(k.mesh, this.hazeUniforms);
@@ -430,7 +459,7 @@ export class Combat {
       body.parts.forEach(drop);
     } else if (body instanceof HammerDrone) {
       body.disposeFlares(this.group);
-      if (this.hammer === body) this.hammer = null;
+      pull(this.hammers, body);
       drop(body);
     } else if (body instanceof SamSite) {
       pull(this.sams, body);
@@ -442,8 +471,8 @@ export class Combat {
   }
 
   /** A SAM launcher set up at a spot (a wave's, or the host's in multiplayer). */
-  spawnSam(spot: THREE.Vector3): SamSite {
-    const s = new SamSite(spot, HOME);
+  spawnSam(spot: THREE.Vector3, scale?: EnemyScale): SamSite {
+    const s = new SamSite(spot, HOME, scale);
     this.sams.push(s);
     this.hostiles.push(s);
     hazeAll(s.mesh, this.hazeUniforms);
@@ -451,23 +480,27 @@ export class Combat {
     return s;
   }
 
-  /** The supersonic Hammer drone powered-armour boss (one at a time). */
-  spawnHammer(near: THREE.Vector3 = this.model.pos): HammerDrone {
-    if (this.hammer && this.hammer.alive) return this.hammer;
-    if (this.hammer) {
-      this.hammer.disposeFlares(this.group);
-      this.group.remove(this.hammer.mesh);
-      const idx = this.hostiles.indexOf(this.hammer);
-      if (idx >= 0) this.hostiles.splice(idx, 1);
-      this.hammer = null;
+  /** The supersonic Hammer drone powered-armour boss (supports single or compound multi-hammer deployments). */
+  spawnHammer(near: THREE.Vector3 = this.model.pos, scale?: EnemyScale, allowMultiple = false): HammerDrone {
+    if (!allowMultiple) {
+      const existing = this.hammers.find((h) => h.alive);
+      if (existing) return existing;
+      for (let i = this.hammers.length - 1; i >= 0; i--) {
+        const dead = this.hammers[i];
+        dead.disposeFlares(this.group);
+        this.group.remove(dead.mesh);
+        const idx = this.hostiles.indexOf(dead);
+        if (idx >= 0) this.hostiles.splice(idx, 1);
+        this.hammers.splice(i, 1);
+      }
     }
-    const angle = Math.atan2(1, -0.3) + (Math.random() - 0.5) * 0.9;
+    const angle = Math.atan2(1, -0.3) + (Math.random() - 0.5) * 0.9 + (allowMultiple ? this.hammers.length * 1.15 : 0);
     const range = 1800 + Math.random() * 500;
     const at = new THREE.Vector3(near.x + Math.cos(angle) * range, 0, near.z + Math.sin(angle) * range);
     at.y = Math.max(this.field.surfaceAt(at.x, at.z), near.y, 0) + 550;
     const heading = near.clone().sub(at).setY(0);
-    const r = new HammerDrone(at, heading);
-    this.hammer = r;
+    const r = new HammerDrone(at, heading, scale);
+    this.hammers.push(r);
     this.hostiles.push(r);
     hazeAll(r.mesh, this.hazeUniforms);
     this.group.add(r.mesh);
@@ -493,7 +526,7 @@ export class Combat {
     this.waveT = 0;
     if (started) {
       this.events.emit('waveStart', { value: wave + 1 });
-      this.events.emit('jarvis', { text: waveAt(wave).line });
+      this.events.emit('jarvis', { text: waveAt(wave, this.difficulty).line });
     }
   }
 
@@ -521,39 +554,50 @@ export class Combat {
     if (this.puppet || !this.waveReady) return;
     this.waveT = 0;
     this.wave++;
-    const w = waveAt(this.wave);
-    if (w.frigate) this.spawnFrigate();
-    if (w.boss) this.spawnBoss();
-    if (w.hammer) this.spawnHammer();
-    if (w.tank) this.spawnTank();
+    const w = waveAt(this.wave, this.difficulty);
+    const scale = waveScaling(this.wave, this.difficulty);
+    if (w.frigate) this.spawnFrigate(this.model.pos, scale);
+    if (w.boss) this.spawnBoss(scale);
+    const hammerCount = w.hammers ?? (w.hammer ? 1 : 0);
+    for (let i = 0; i < hammerCount; i++) {
+      this.spawnHammer(this.model.pos, scale, hammerCount > 1);
+    }
+    if (w.tank) this.spawnTank(scale);
     // From inland, over the ridges, 2.6–3.5 km out (a few seconds' dash, not half a minute's wait)
     const base = Math.atan2(-1, 0.2) + (Math.random() - 0.5) * 1.2;
     const flight: DroneType[] = [
       ...Array<DroneType>(w.drones).fill('drone'),
       ...Array<DroneType>(w.interceptors ?? 0).fill('interceptor'),
+      ...Array<DroneType>(w.aceInterceptors ?? 0).fill('aceInterceptor'),
       ...Array<DroneType>(w.jammers ?? 0).fill('jammer'),
+      ...Array<DroneType>(w.armoredJammers ?? 0).fill('armoredJammer'),
     ];
     const n = flight.length;
     flight.forEach((type, i) => {
       const a = base + (i - n / 2) * 0.12;
       // (the fast ones start further back, so they arrive with the rest, not before)
-      const r = (type === 'interceptor' ? 4200 : 2600) + Math.random() * 900;
+      const baseRange = type === 'aceInterceptor' ? 4400 : type === 'interceptor' ? 4200 : 2600;
+      const r = baseRange + Math.random() * 900;
       const at = new THREE.Vector3(this.model.pos.x + Math.cos(a) * r, 0, this.model.pos.z + Math.sin(a) * r);
       at.y = Math.max(this.field.surfaceAt(at.x, at.z), 0) + 450 + Math.random() * 400;
-      this.addDrone(new Drone(at, this.model.pos.clone().sub(at).setY(0), type));
+      this.addDrone(new Drone(at, this.model.pos.clone().sub(at).setY(0), type, scale));
     });
     // Bombers: from far inland of the house, strung out so the runs come one after another
-    for (let i = 0; i < (w.bombers ?? 0); i++) {
+    const bomberFlight: DroneType[] = [
+      ...Array<DroneType>(w.bombers ?? 0).fill('bomber'),
+      ...Array<DroneType>(w.heavyBombers ?? 0).fill('heavyBomber'),
+    ];
+    bomberFlight.forEach((type, i) => {
       const a = Math.atan2(-1, 0.2) + (Math.random() - 0.5) * 1.6;
       const r = 6000 + i * 1800 + Math.random() * 800;
       const at = new THREE.Vector3(HOME.x + Math.cos(a) * r, 0, HOME.y + Math.sin(a) * r);
       at.y = Math.max(this.field.surfaceAt(at.x, at.z), 0) + 600;
-      this.addDrone(new Drone(at, new THREE.Vector3(HOME.x - at.x, 0, HOME.y - at.z), 'bomber'));
-    }
+      this.addDrone(new Drone(at, new THREE.Vector3(HOME.x - at.x, 0, HOME.y - at.z), type, scale));
+    });
     for (let i = 0; i < w.sams; i++) {
       const spot = this.samSpots.find((p) => !this.sams.some((s) => s.alive && s.pos.distanceTo(p) < 20));
       if (!spot) break;
-      this.spawnSam(spot);
+      this.spawnSam(spot, scale);
     }
     this.events.emit('waveStart', { value: this.wave + 1 });
     this.events.emit('jarvis', { text: w.line });
@@ -628,9 +672,18 @@ export class Combat {
     }
 
     this.streaks.begin();
-    // A jammer in reach has the seekers (less whatever the suit's sensors shrug off)
-    const jammed = this.drones.some((d) => d.alive && d.type === 'jammer' && d.pos.distanceToSquared(this.model.pos) < JAM_RANGE * JAM_RANGE);
-    this.jam += ((jammed ? 1 - this.spec.jamResist : 0) - this.jam) * Math.min(1, dt * 3);
+    // A jammer in reach has the seekers (less whatever the suit's sensors shrug off; armored jammers enforce a floor)
+    let jammed = false;
+    let ecmPierced = false;
+    for (const d of this.drones) {
+      if (!d.alive || d.kind !== 'jammer') continue;
+      if (d.pos.distanceToSquared(this.model.pos) < JAM_RANGE * JAM_RANGE) {
+        jammed = true;
+        if (d.ecmPierce) ecmPierced = true;
+      }
+    }
+    const jamGoal = !jammed ? 0 : ecmPierced ? Math.max(ARMORED_JAM_FLOOR, 1 - this.spec.jamResist) : 1 - this.spec.jamResist;
+    this.jam += (jamGoal - this.jam) * Math.min(1, dt * 3);
     this.weapons.jam = this.jam;
     this.weapons.duelTargets = this.duelFoes;
     this.weapons.update(dt, c, aim, eye, this.targets(), this.down <= 0);
@@ -680,8 +733,8 @@ export class Combat {
       // (a pound goes through the steel to the ground under it: the slam is the hit)
       if (!this.model.poundTarget) this.tank.collide(this.model.pos, this.model.vel);
     }
-    if (this.hammer) {
-      this.hammer.update(dt, t, this.targetFor(this.hammer.pos), this.ground, this.missiles, this.particles, this.streaks, this.explosions, this.events, this.group);
+    for (const h of this.hammers) {
+      h.update(dt, t, this.targetFor(h.pos), this.ground, this.missiles, this.particles, this.streaks, this.explosions, this.events, this.group);
     }
     this.physics.update(dt, this.model, this.weapons, this.drones, this.missiles, this.player, this.ground, this.particles, this.explosions, this.events);
     const swapRes = this.houseParty.update(
@@ -809,12 +862,15 @@ export class Combat {
       this.group.remove(this.tank.mesh);
       this.tank = null;
     }
-    if (this.hammer && (this.hammer.crashed || this.hammer.pos.y < -50)) {
-      this.hammer.disposeFlares(this.group);
-      this.group.remove(this.hammer.mesh);
-      const idx = this.hostiles.indexOf(this.hammer);
-      if (idx >= 0) this.hostiles.splice(idx, 1);
-      this.hammer = null;
+    for (let i = this.hammers.length - 1; i >= 0; i--) {
+      const h = this.hammers[i];
+      if (h.crashed || h.pos.y < -50) {
+        h.disposeFlares(this.group);
+        this.group.remove(h.mesh);
+        const idx = this.hostiles.indexOf(h);
+        if (idx >= 0) this.hostiles.splice(idx, 1);
+        this.hammers.splice(i, 1);
+      }
     }
     for (let i = this.ships.length - 1; i >= 0; i--) {
       const f = this.ships[i];
@@ -874,7 +930,7 @@ export class Combat {
   /** Where whatever is going for the house is: launchers laid on it, bombers running in, the dreadnought's cannon, the tank's gun. */
   *shellers(): Generator<THREE.Vector3> {
     for (const s of this.sams) if (s.shelling) yield s.pos;
-    for (const d of this.drones) if (d.alive && d.type === 'bomber') yield d.pos;
+    for (const d of this.drones) if (d.alive && d.kind === 'bomber') yield d.pos;
     if (this.boss?.shelling) yield this.boss.cannon.pos;
     if (this.tank?.shelling) yield this.tank.gun.pos;
   }
@@ -1038,7 +1094,7 @@ export class Combat {
   /** Armour L3/L5 Capstone: Reactive EMP pulse below 25% armour. */
   private triggerReactivePulse(at: THREE.Vector3): void {
     const tier = this.spec.armorOverdriveTier;
-    this.reactivePulseCd = 25;
+    this.reactivePulseCd = 30;
     this.reactiveBraceT = 2.0;
     const radius = tier === 2 ? 120 : 85;
     for (const d of this.drones) {
@@ -1052,8 +1108,8 @@ export class Combat {
     const nearMissiles = this.missiles.live.filter((m) => m.team === 'enemy' && m.pos.distanceTo(this.model.pos) <= radius * 0.7);
     for (const m of nearMissiles) this.missiles.shootDown(m);
     if (tier === 2) {
-      this.armor = Math.min(1, this.armor + 0.15);
-      this.reactor.feedOvercharge(0.25, 'naniteSurge', at);
+      this.armor = Math.min(1, this.armor + 0.12);
+      this.reactor.feedOvercharge(0.18, 'naniteSurge', at);
     }
     this.particles.burst('plasma', this.model.pos, 26, 28, undefined, 1.1, { scale: 1.4 });
     this.events.emit('reactivePulse', { at: this.model.pos, value: tier });
@@ -1118,7 +1174,9 @@ export class Combat {
     for (const f of this.ships) if (!f.sinking) yield* f.trackers();
     if (this.boss && !this.boss.falling) yield* this.boss.trackers();
     if (this.tank && !this.tank.dead) yield* this.tank.trackers();
-    if (this.hammer && this.hammer.alive && (this.hammer.chargingBeam || this.hammer.firingBeam)) yield this.hammer.pos;
+    for (const h of this.hammers) {
+      if (h.alive && (h.chargingBeam || h.firingBeam)) yield h.pos;
+    }
     yield* this.netTrackers;
   }
 }
