@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DIFFICULTY } from '../combat/difficulty';
 import { coreDistance } from '../combat/hitShape';
 import { box, glowMaterial, loft, merge, paint, type V3 } from '../combat/modelKit';
 import type { DamageKind, Hostile } from '../combat/types';
@@ -118,8 +119,8 @@ export class CruiseMissileEntity implements Hostile {
   readonly vel = new THREE.Vector3();
   readonly radius = 5.5;
   readonly span: readonly [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()];
-  readonly maxHp = CRUISE_HP;
-  hp = CRUISE_HP;
+  readonly maxHp: number;
+  hp: number;
   alive = true;
   threatened = 0;
 
@@ -141,7 +142,8 @@ export class CruiseMissileEntity implements Hostile {
   private readonly _q = new THREE.Quaternion();
   private readonly _fwd = new THREE.Vector3(0, 0, 1);
 
-  constructor(spawnAt: THREE.Vector3, targetPos: THREE.Vector3, targetSpeed: number) {
+  constructor(spawnAt: THREE.Vector3, targetPos: THREE.Vector3, targetSpeed: number, maxHp = CRUISE_HP) {
+    this.maxHp = this.hp = maxHp;
     this.targetSpeed = targetSpeed;
     // Start slightly slower during initial booster ramp so the player has fair reaction time
     this.speed = Math.max(200, targetSpeed * 0.68);
@@ -291,8 +293,10 @@ export class CruiseMissileMission implements MissionInstance {
     this.grappleProgress = 0;
     this.grappled = false;
 
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
     const dist = waveNum === 1 ? CRUISE_SPAWN_DIST_WAVE1 : CRUISE_SPAWN_DIST_WAVE2;
-    const speed = waveNum === 1 ? CRUISE_WAVE1_SPEED : CRUISE_WAVE2_SPEED;
+    const speed = (waveNum === 1 ? CRUISE_WAVE1_SPEED : CRUISE_WAVE2_SPEED) * p.missionSpeedScale;
+    const hp = Math.round(CRUISE_HP * p.hpScale);
     // Offshore south-southwest / south-southeast azimuths over open water
     const bearing = waveNum === 1 ? -0.22 : 0.28;
     const spawnAt = new THREE.Vector3(
@@ -301,7 +305,7 @@ export class CruiseMissileMission implements MissionInstance {
       ctx.padPos.z + Math.cos(bearing) * dist,
     );
 
-    const m = new CruiseMissileEntity(spawnAt, ctx.padPos, speed);
+    const m = new CruiseMissileEntity(spawnAt, ctx.padPos, speed, hp);
     if (ctx.hazeUniforms) hazeAll(m.mesh, ctx.hazeUniforms);
     this.group.add(m.mesh);
     ctx.combat.hostiles.push(m);
@@ -428,6 +432,8 @@ export class CruiseMissileMission implements MissionInstance {
   }
 
   private handleShootdown(m: CruiseMissileEntity, ctx: MissionContext): void {
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+    const reward = Math.round(CRUISE_SHOOTDOWN_REWARD * p.rdMult);
     unregisterHostile(ctx.combat, m);
     this.group.remove(m.mesh);
     ctx.combat.explosions.blast(m.pos, 18, { debris: 18, vel: m.vel.clone().multiplyScalar(0.15) });
@@ -435,13 +441,15 @@ export class CruiseMissileMission implements MissionInstance {
     this.grappled = false;
     this.grappleProgress = 0;
     this.stoppedCount++;
-    this.rewardAwarded += CRUISE_SHOOTDOWN_REWARD;
-    ctx.awardRd(CRUISE_SHOOTDOWN_REWARD, 'CRUISE MISSILE INTERCEPTED');
+    this.rewardAwarded += reward;
+    ctx.awardRd(reward, 'CRUISE MISSILE INTERCEPTED');
     ctx.playCue?.('ping');
     this.advanceOrWin(ctx, false);
   }
 
   private handleRedirect(m: CruiseMissileEntity, ctx: MissionContext): void {
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+    const reward = Math.round(CRUISE_REDIRECT_REWARD * p.rdMult);
     // Unregister from combat hostiles first, then mark alive=false so in-flight
     // player seekers immediately drop lock without triggering a shootdown blast.
     unregisterHostile(ctx.combat, m);
@@ -454,8 +462,8 @@ export class CruiseMissileMission implements MissionInstance {
     this.grappleProgress = 0;
     this.stoppedCount++;
     this.redirectedCount++;
-    this.rewardAwarded += CRUISE_REDIRECT_REWARD;
-    ctx.awardRd(CRUISE_REDIRECT_REWARD, 'MISSILE REDIRECTED');
+    this.rewardAwarded += reward;
+    ctx.awardRd(reward, 'MISSILE REDIRECTED');
     ctx.playCue?.('success');
     ctx.events.emit('jarvis', {
       text: 'Missile redirected! Pitching safely into the upper atmosphere — magnificent flying, sir!',
@@ -470,9 +478,11 @@ export class CruiseMissileMission implements MissionInstance {
         ctx.events.emit('jarvis', { text: 'Warhead neutralized, sir! Stand by — tracking a second launch signature.' });
       }
     } else {
+      const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+      const clearBonus = Math.round(CRUISE_CLEAR_BONUS * p.rdMult);
       this.outcome = 'victory';
-      this.rewardAwarded += CRUISE_CLEAR_BONUS;
-      ctx.awardRd(CRUISE_CLEAR_BONUS, 'COASTLINE DEFENDED');
+      this.rewardAwarded += clearBonus;
+      ctx.awardRd(clearBonus, 'COASTLINE DEFENDED');
       ctx.playCue?.('success');
       this.resultSummary =
         this.redirectedCount > 0

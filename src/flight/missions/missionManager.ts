@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { DIFFICULTY, type DifficultyId } from '../combat/difficulty';
+import type { EnemyScale } from '../combat/types';
 import { CRUISE_DEF, CruiseMissileMission } from './cruiseMissile';
 import { RESCUE_DEF, RescueMission } from './rescueMission';
 import { STEALTH_DEF, StealthStrikeMission } from './stealthStrike';
@@ -68,7 +70,17 @@ export class HammerDroneMission implements MissionInstance {
       return;
     }
 
-    this.hammer = ctx.combat.spawnHammer(ctx.model.pos);
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+    const scale: EnemyScale = {
+      hp: p.hpScale,
+      damage: p.dmgScale,
+      missileSpeed: p.missileSpeedScale,
+      missileTurn: p.missileTurnScale,
+      fireRate: p.fireRateScale,
+      flareResist: p.flareResist,
+      bossResist: p.bossResist,
+    };
+    this.hammer = ctx.combat.spawnHammer(ctx.model.pos, scale);
     ctx.playCue?.('start');
     ctx.events.emit('jarvis', {
       text: 'Hammer drone inbound at supersonic speed, sir! Watch for its unibeam — or test its alloy at high altitude.',
@@ -78,11 +90,13 @@ export class HammerDroneMission implements MissionInstance {
   update(_dt: number, ctx: MissionContext, _controls: MissionControls): MissionTelemetry {
     const r = this.hammer;
     if (this.outcome === 'active' && r && !r.alive) {
+      const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+      const reward = Math.round(HAMMER_CLEAR_REWARD * p.rdMult);
       this.outcome = 'victory';
-      this.rewardAwarded = HAMMER_CLEAR_REWARD;
-      ctx.awardRd(HAMMER_CLEAR_REWARD, 'HAMMER DRONE DEFEATED');
+      this.rewardAwarded = reward;
+      ctx.awardRd(reward, 'HAMMER DRONE DEFEATED');
       ctx.playCue?.('success');
-      this.resultSummary = `HAMMER DRONE NEUTRALIZED · +${HAMMER_CLEAR_REWARD} R&D`;
+      this.resultSummary = `HAMMER DRONE NEUTRALIZED · +${reward} R&D`;
       ctx.events.emit('jarvis', { text: 'Hammer drone neutralized, sir. Only one Iron Man in this sky.' });
     }
 
@@ -180,6 +194,7 @@ function createMission(id: MissionId): MissionInstance {
 export class MissionManager {
   readonly group = new THREE.Group();
   readonly completed = new Set<MissionId>();
+  difficulty: DifficultyId = 'standard';
   private active: MissionInstance | null = null;
   private prevWavesEnabled = true;
   private debriefT = 0;
@@ -226,6 +241,7 @@ export class MissionManager {
 
     this.prevWavesEnabled = this.ctx.combat.wavesEnabled;
     this.ctx.combat.wavesEnabled = false;
+    this.ctx.difficulty = this.difficulty;
     this.debriefT = 0;
 
     const mission = createMission(id);
@@ -265,6 +281,7 @@ export class MissionManager {
 
   /** Advance active mission or debrief timer by `dt` seconds. */
   update(dt: number, controls: MissionControls): MissionTelemetry | null {
+    this.ctx.difficulty = this.difficulty;
     if (this.active) {
       this.latestTelemetry = this.active.update(dt, this.ctx, controls);
       if (this.active.outcome !== 'active') {

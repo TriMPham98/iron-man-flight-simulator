@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DIFFICULTY } from '../combat/difficulty';
 import type { Drone } from '../combat/drones';
 import { box, frustum, glowMaterial, merge, paint } from '../combat/modelKit';
 import type { DamageKind, Hostile } from '../combat/types';
@@ -232,11 +233,12 @@ export class StealthStrikeMission implements MissionInstance {
     if (ctx.hazeUniforms) hazeAll(vis.root, ctx.hazeUniforms);
     this.group.add(vis.root);
 
-    this.mast = new StealthTarget('mast', 'AEGIS RADAR', vis.mastHead, vis.mastPos, STEALTH_MAST_HP, 6.0);
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+    this.mast = new StealthTarget('mast', 'AEGIS RADAR', vis.mastHead, vis.mastPos, Math.round(STEALTH_MAST_HP * p.hpScale), 6.0);
     ctx.combat.hostiles.push(this.mast);
 
     vis.turrets.forEach((t, idx) => {
-      const target = new StealthTarget('turret', `ESCORT CIWS ${idx + 1}`, t.group, t.pos, STEALTH_TURRET_HP, 4.2);
+      const target = new StealthTarget('turret', `ESCORT CIWS ${idx + 1}`, t.group, t.pos, Math.round(STEALTH_TURRET_HP * p.hpScale), 4.2);
       this.turrets.push(target);
       ctx.combat.hostiles.push(target);
     });
@@ -259,12 +261,14 @@ export class StealthStrikeMission implements MissionInstance {
 
     if (this.outcome === 'active') {
       // Award bonus for any destroyed optional escort turrets
+      const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
+      const turretBonus = Math.round(STEALTH_TURRET_BONUS * p.rdMult);
       for (const t of this.turrets) {
         if (!t.alive && !this.turretAwarded.has(t.id)) {
           this.turretAwarded.add(t.id);
           unregisterHostile(ctx.combat, t);
-          this.rewardAwarded += STEALTH_TURRET_BONUS;
-          ctx.awardRd(STEALTH_TURRET_BONUS, 'ESCORT TURRET OUT');
+          this.rewardAwarded += turretBonus;
+          ctx.awardRd(turretBonus, 'ESCORT TURRET OUT');
         }
       }
 
@@ -312,8 +316,9 @@ export class StealthStrikeMission implements MissionInstance {
       }
     } else {
       // Closer to the relay fills radar lock faster
+      const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
       const rangeFactor = THREE.MathUtils.lerp(1.65, 0.85, THREE.MathUtils.clamp(horizDist / STEALTH_DETECT_RANGE, 0, 1));
-      this.radarLock = Math.min(1, this.radarLock + STEALTH_LOCK_FILL_BASE * rangeFactor * dt);
+      this.radarLock = Math.min(1, this.radarLock + STEALTH_LOCK_FILL_BASE * p.missionLockScale * rangeFactor * dt);
 
       // Escalating warning tones while lock builds
       this.warnBeepT -= dt;
@@ -411,8 +416,9 @@ export class StealthStrikeMission implements MissionInstance {
 
     ctx.combat.explosions.blast(this.relayPos.clone().add(new THREE.Vector3(0, 28, 0)), 22, { debris: 24, burn: true });
 
+    const p = DIFFICULTY[ctx.difficulty ?? 'standard'];
     const ghost = !this.everAlerted;
-    const bonus = STEALTH_CLEAR_REWARD + (ghost ? STEALTH_GHOST_BONUS : 0);
+    const bonus = Math.round((STEALTH_CLEAR_REWARD + (ghost ? STEALTH_GHOST_BONUS : 0)) * p.rdMult);
     this.rewardAwarded += bonus;
     ctx.awardRd(bonus, ghost ? 'GHOST STRIKE COMPLETE' : 'AEGIS RELAY BLINDED');
     ctx.playCue?.('success');

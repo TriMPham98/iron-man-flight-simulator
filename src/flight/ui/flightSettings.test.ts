@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FlightApp } from '../app';
+import { DIFFICULTY, type DifficultyId } from '../combat/difficulty';
 import { bindFlightSettings } from './flightSettings';
 import type { Quality, Settings } from './screens';
 
@@ -38,7 +39,11 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
     g.Event = origEvent;
   });
 
-  const makeMockApp = (touch: boolean, initialQuality: Quality) => {
+  const makeMockApp = (
+    touch: boolean,
+    initialQuality: Quality,
+    opts: { initialDifficulty?: DifficultyId; withSetDifficulty?: boolean } = {},
+  ) => {
     let listener: ((s: Settings) => void) | null = null;
     const settings: Settings = {
       invertY: false,
@@ -46,11 +51,18 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
       volume: 0.9,
       sfx: 1,
       quality: initialQuality,
+      difficulty: opts.initialDifficulty ?? 'standard',
       touchOpacity: 0.75,
       leftHanded: false,
       showFps: true,
       uiScale: 1,
     };
+    const combat =
+      opts.withSetDifficulty === false
+        ? { difficulty: 'standard' as DifficultyId }
+        : { difficulty: 'standard' as DifficultyId, setDifficulty: vi.fn((d: DifficultyId) => { combat.difficulty = d; }) };
+    const upgrades = { rdMultiplier: 1 };
+    const missions = { difficulty: 'standard' as DifficultyId };
     const calls = {
       detail: [] as Array<{ reach: number; aniso: number }>,
       samples: [] as number[],
@@ -81,7 +93,9 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
           dpr = v;
         },
       },
-      game: { reset: vi.fn(), rig: { cycle: vi.fn(), mode: 'chase' } },
+      game: { reset: vi.fn(), rig: { cycle: vi.fn(), mode: 'chase' }, combat },
+      upgrades,
+      missions,
       world: {
         terrain: {
           setDetail: (reach: number, aniso: number) => calls.detail.push({ reach, aniso }),
@@ -119,8 +133,15 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
     return {
       app,
       calls,
+      combat,
+      upgrades,
+      missions,
       setQuality: (q: Quality) => {
         settings.quality = q;
+        listener?.(settings);
+      },
+      setDifficulty: (d: DifficultyId) => {
+        settings.difficulty = d;
         listener?.(settings);
       },
     };
@@ -161,5 +182,31 @@ describe('bindFlightSettings mobile/tablet & desktop behavior', () => {
     const { app } = makeMockApp(true, 'medium');
     (app as unknown as { pauseMenu: () => void }).pauseMenu();
     expect(onPaused).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates combat difficulty to upgrades.rdMultiplier, missions.difficulty, and combat.setDifficulty', () => {
+    const { combat, upgrades, missions, setDifficulty } = makeMockApp(false, 'high', { initialDifficulty: 'veteran' });
+    expect(upgrades.rdMultiplier).toBe(DIFFICULTY.veteran.rdMult);
+    expect(missions.difficulty).toBe('veteran');
+    expect(combat.setDifficulty).toHaveBeenCalledWith('veteran');
+
+    setDifficulty('ace');
+    expect(upgrades.rdMultiplier).toBe(DIFFICULTY.ace.rdMult);
+    expect(missions.difficulty).toBe('ace');
+    expect(combat.setDifficulty).toHaveBeenCalledWith('ace');
+    expect(combat.difficulty).toBe('ace');
+
+    setDifficulty('standard');
+    expect(upgrades.rdMultiplier).toBe(1);
+    expect(missions.difficulty).toBe('standard');
+    expect(combat.setDifficulty).toHaveBeenCalledWith('standard');
+  });
+
+  it('falls back to setting combat.difficulty directly when setDifficulty is not present', () => {
+    const { combat, upgrades, missions, setDifficulty } = makeMockApp(false, 'high', { withSetDifficulty: false });
+    setDifficulty('ace');
+    expect(combat.difficulty).toBe('ace');
+    expect(upgrades.rdMultiplier).toBe(1.6);
+    expect(missions.difficulty).toBe('ace');
   });
 });

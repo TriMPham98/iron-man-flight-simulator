@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
+import { DIFFICULTY } from '../combat/difficulty';
 import type { Drone, DroneType, Round } from '../combat/drones';
-import type { Hostile } from '../combat/types';
+import type { EnemyScale, Hostile } from '../combat/types';
 import {
   CRUISE_CLEAR_BONUS,
   CRUISE_GRAPPLE_DURATION,
+  CRUISE_HP,
   CRUISE_IMPACT_RADIUS,
   CRUISE_REDIRECT_REWARD,
   CRUISE_SHOOTDOWN_REWARD,
@@ -29,8 +31,10 @@ import {
 import {
   STEALTH_CLEAR_REWARD,
   STEALTH_GHOST_BONUS,
+  STEALTH_MAST_HP,
   STEALTH_RADAR_CEILING,
   STEALTH_TURRET_BONUS,
+  STEALTH_TURRET_HP,
   StealthStrikeMission,
 } from './stealthStrike';
 import type { MissionCombatAdapter, MissionContext, MissionControls } from './types';
@@ -87,6 +91,7 @@ function makeHarness(opts: { withHammer?: boolean } = {}) {
   const group = new THREE.Group();
 
   let mockHammer: Hostile | null = null;
+  let lastHammerScale: EnemyScale | undefined;
 
   const combat: MissionCombatAdapter = {
     wavesEnabled: true,
@@ -148,7 +153,8 @@ function makeHarness(opts: { withHammer?: boolean } = {}) {
     },
     ...(opts.withHammer
       ? {
-          spawnHammer: (): Hostile => {
+          spawnHammer: (_near?: THREE.Vector3, scale?: EnemyScale): Hostile => {
+            lastHammerScale = scale;
             const hammerMesh = new THREE.Group();
             group.add(hammerMesh);
             const hammer: Hostile & { mode: string; crashed: boolean; mesh: THREE.Object3D } = {
@@ -212,6 +218,7 @@ function makeHarness(opts: { withHammer?: boolean } = {}) {
     houseHits,
     spawnedDroneTypes,
     getHammer: () => mockHammer,
+    getLastHammerScale: () => lastHammerScale,
   };
 }
 
@@ -495,5 +502,132 @@ describe('Sea-Skimming Stealth Strike', () => {
     expect(mission.outcome).toBe('victory');
     expect(h.awards.some((a) => a.points === STEALTH_CLEAR_REWARD)).toBe(true);
     expect(h.awards.some((a) => a.points === STEALTH_CLEAR_REWARD + STEALTH_GHOST_BONUS)).toBe(false);
+  });
+});
+
+describe('Standalone mission difficulty scaling', () => {
+  it('keeps standard difficulty at exact stock HP, speed, lock rate, and R&D payouts', () => {
+    const h = makeHarness({ withHammer: true });
+    expect(h.manager.difficulty).toBe('standard');
+
+    h.manager.startMission('cruise');
+    const cruise = h.manager.current as CruiseMissileMission;
+    expect(cruise.activeMissile!.maxHp).toBe(CRUISE_HP);
+    expect(cruise.activeMissile!.targetSpeed).toBe(CRUISE_WAVE1_SPEED);
+    h.manager.abortMission(true);
+
+    h.manager.startMission('stealth');
+    const stealth = h.manager.current as StealthStrikeMission;
+    expect(stealth.mast!.maxHp).toBe(STEALTH_MAST_HP);
+    expect(stealth.turrets[0].maxHp).toBe(STEALTH_TURRET_HP);
+    h.manager.abortMission(true);
+
+    h.manager.startMission('hammer');
+    expect(h.getLastHammerScale()).toEqual({
+      hp: 1,
+      damage: 1,
+      missileSpeed: 1,
+      missileTurn: 1,
+      fireRate: 1,
+      flareResist: 0,
+      bossResist: 1,
+    });
+    h.getHammer()!.damage(9999, h.getHammer()!.pos, 'unibeam');
+    h.manager.update(0.05, makeControls());
+    expect(h.awards.at(-1)?.points).toBe(HAMMER_CLEAR_REWARD);
+  });
+
+  it('scales Cruise Missile HP, speed, and shootdown/redirect/clear rewards on veteran and ace', () => {
+    for (const id of ['veteran', 'ace'] as const) {
+      const p = DIFFICULTY[id];
+      const h = makeHarness();
+      h.manager.difficulty = id;
+      h.manager.startMission('cruise');
+      const mission = h.manager.current as CruiseMissileMission;
+      const m1 = mission.activeMissile!;
+      expect(m1.maxHp).toBe(Math.round(CRUISE_HP * p.hpScale));
+      expect(m1.targetSpeed).toBeCloseTo(CRUISE_WAVE1_SPEED * p.missionSpeedScale);
+
+      // Redirect Wave 1
+      for (let step = 0; step < 35 && mission.activeMissile === m1; step++) {
+        h.model.pos.copy(m1.pos).add(new THREE.Vector3(0, -4, 0));
+        h.model.vel.copy(m1.vel);
+        h.manager.update(0.06, makeControls({ vertical: 1, aimY: 0.45 }));
+      }
+      expect(m1.redirected).toBe(true);
+      expect(h.awards[0].points).toBe(Math.round(CRUISE_REDIRECT_REWARD * p.rdMult));
+
+      // Wait for Wave 2
+      for (let i = 0; i < 40 && !mission.activeMissile; i++) {
+        h.manager.update(0.1, makeControls());
+      }
+      const m2 = mission.activeMissile!;
+      expect(m2.maxHp).toBe(Math.round(CRUISE_HP * p.hpScale));
+      expect(m2.targetSpeed).toBeCloseTo(CRUISE_WAVE2_SPEED * p.missionSpeedScale);
+
+      // Shoot down Wave 2
+      m2.damage(99999, m2.pos, 'unibeam');
+      h.manager.update(0.05, makeControls());
+      expect(mission.outcome).toBe('victory');
+      expect(h.awards[1].points).toBe(Math.round(CRUISE_SHOOTDOWN_REWARD * p.rdMult));
+      expect(h.awards[2].points).toBe(Math.round(CRUISE_CLEAR_BONUS * p.rdMult));
+    }
+  });
+
+  it('scales Stealth Strike HP, radar lock fill speed, and turret/ghost/clear rewards on veteran and ace', () => {
+    const measureLockAt = (difficulty: 'standard' | 'veteran' | 'ace') => {
+      const h = makeHarness();
+      h.manager.difficulty = difficulty;
+      h.manager.startMission('stealth');
+      const mission = h.manager.current as StealthStrikeMission;
+      h.world.setCloud(0);
+      h.model.pos.copy(mission.relayPos).add(new THREE.Vector3(0, STEALTH_RADAR_CEILING + 180, -2000));
+      h.manager.update(0.5, makeControls());
+      return { lock: mission.radarLock, mission, h };
+    };
+
+    const std = measureLockAt('standard');
+    const vet = measureLockAt('veteran');
+    const ace = measureLockAt('ace');
+
+    expect(vet.lock).toBeCloseTo(std.lock * DIFFICULTY.veteran.missionLockScale, 5);
+    expect(ace.lock).toBeCloseTo(std.lock * DIFFICULTY.ace.missionLockScale, 5);
+
+    expect(vet.mission.mast!.maxHp).toBe(Math.round(STEALTH_MAST_HP * DIFFICULTY.veteran.hpScale));
+    expect(vet.mission.turrets[0].maxHp).toBe(Math.round(STEALTH_TURRET_HP * DIFFICULTY.veteran.hpScale));
+    expect(ace.mission.mast!.maxHp).toBe(Math.round(STEALTH_MAST_HP * DIFFICULTY.ace.hpScale));
+    expect(ace.mission.turrets[0].maxHp).toBe(Math.round(STEALTH_TURRET_HP * DIFFICULTY.ace.hpScale));
+
+    // Destroy turret + mast undetected on ace -> scaled rewards
+    ace.mission.turrets[0].damage(9999, ace.mission.turrets[0].pos, 'repulsor');
+    ace.h.manager.update(0.05, makeControls());
+    expect(ace.h.awards.some((a) => a.points === Math.round(STEALTH_TURRET_BONUS * DIFFICULTY.ace.rdMult))).toBe(true);
+
+    ace.mission.mast!.damage(9999, ace.mission.mast!.pos, 'unibeam');
+    ace.h.manager.update(0.05, makeControls());
+    expect(ace.h.awards.some((a) => a.points === Math.round((STEALTH_CLEAR_REWARD + STEALTH_GHOST_BONUS) * DIFFICULTY.ace.rdMult))).toBe(true);
+  });
+
+  it('passes difficulty EnemyScale to spawnHammer and scales Hammer Drone reward on veteran and ace', () => {
+    for (const id of ['veteran', 'ace'] as const) {
+      const p = DIFFICULTY[id];
+      const h = makeHarness({ withHammer: true });
+      h.manager.difficulty = id;
+      h.manager.startMission('hammer');
+
+      expect(h.getLastHammerScale()).toEqual({
+        hp: p.hpScale,
+        damage: p.dmgScale,
+        missileSpeed: p.missileSpeedScale,
+        missileTurn: p.missileTurnScale,
+        fireRate: p.fireRateScale,
+        flareResist: p.flareResist,
+        bossResist: p.bossResist,
+      });
+
+      h.getHammer()!.damage(9999, h.getHammer()!.pos, 'unibeam');
+      h.manager.update(0.05, makeControls());
+      expect(h.awards.at(-1)?.points).toBe(Math.round(HAMMER_CLEAR_REWARD * p.rdMult));
+    }
   });
 });

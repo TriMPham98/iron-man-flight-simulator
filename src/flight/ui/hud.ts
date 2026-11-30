@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MINI_ROCKETS } from '../../animation/flightCheck';
 import { RESERVES, type Combat } from '../combat/combat';
+import type { DifficultyId } from '../combat/difficulty';
 import { LAUNCHER_PER_ARM } from '../combat/playerWeapons';
 import { isAircraft } from '../combat/types';
 import type { SimEvent } from '../sim/events';
@@ -3389,12 +3390,22 @@ export class Hud {
     this.text(g, isWM ? 'C · FLAK SWEEP' : 'C · LASER', px, cy, 7.5 * s, CYAN_LABEL, 'left', JARVIS, (rx - px) * 0.56);
     this.text(g, cutStatus, rx, cy, 8.5 * s, cutCol, 'right', MONO, (rx - px) * 0.4);
 
-    // Overcharge capacitor bar (0–100% -> 400% surge countdown)
+    // Overcharge capacitor bar (0–100% -> 400% surge countdown, or post-surge lockout cooldown)
     const oy = y0 + 91 * s;
-    const ocLabel = oc ? `400%  ${R.overchargeRemaining.toFixed(1)}s` : `${Math.round(R.overcharge * 100)}%`;
+    const cooling = !oc && R.overchargeCooldown > 0;
+    const ocLabel = oc
+      ? `400%  ${R.overchargeRemaining.toFixed(1)}s`
+      : cooling
+        ? `COOL ${R.overchargeCooldown.toFixed(1)}s`
+        : `${Math.round(R.overcharge * 100)}%`;
+    const ocVal = oc || !cooling
+      ? THREE.MathUtils.clamp(R.overcharge, 0, 1)
+      : THREE.MathUtils.clamp(R.overchargeCooldown / Math.max(0.1, R.overchargeCooldownDuration), 0, 1);
+    const ocTextCol = oc ? WHITE : cooling ? CYAN_DIM : R.overcharge > 0.75 ? AMBER : CYAN;
+    const ocBarCol = oc ? WHITE : cooling ? 'rgba(126, 210, 255, 0.42)' : R.overcharge > 0.75 ? AMBER : CYAN;
     this.text(g, 'OVERCHARGE', px, oy, 7 * s, oc ? WHITE : CYAN_LABEL, 'left', JARVIS, (rx - px) * 0.5);
-    this.text(g, ocLabel, rx, oy, 8.5 * s, oc ? WHITE : R.overcharge > 0.75 ? AMBER : CYAN, 'right', MONO, (rx - px) * 0.46);
-    this.meterBar(g, px, oy + 9 * s, panelW - 20 * s, 4 * s, THREE.MathUtils.clamp(R.overcharge, 0, 1), oc ? WHITE : R.overcharge > 0.75 ? AMBER : CYAN);
+    this.text(g, ocLabel, rx, oy, 8.5 * s, ocTextCol, 'right', MONO, (rx - px) * 0.46);
+    this.meterBar(g, px, oy + 9 * s, panelW - 20 * s, 4 * s, ocVal, ocBarCol, cooling ? 'rgba(126, 210, 255, 0.1)' : CYAN_FAINT);
   }
 
   private drawWeapons(g: CanvasRenderingContext2D, c: Combat, s: number): void {
@@ -3688,11 +3699,14 @@ export class Hud {
     const alive = c.hostiles.filter((h) => h.alive).length;
     const due = c.autoWaveIn;
     const prompt = !duel && !alive && c.waveReady;
+    const diff = (c as { difficulty?: DifficultyId }).difficulty ?? 'standard';
+    const diffTier = !duel && diff !== 'standard' ? diff : null;
     const HOUSE_H = 40 * s;
+    const DIFF_H = diffTier ? 17 * s : 0;
     const TALLY_H = 30 * s;
     const DUEL_H = 48 * s;
     const PROMPT_H = (due !== null ? 26 : 16) * s;
-    const H = (duel ? DUEL_H : (run ? HOUSE_H : 0) + TALLY_H + (prompt ? PROMPT_H : 0)) + 4 * s;
+    const H = (duel ? DUEL_H : (run ? HOUSE_H : 0) + DIFF_H + TALLY_H + (prompt ? PROMPT_H : 0)) + 4 * s;
     this.glass(g, x0, top, W, H, s, true);
     this.stackBottom = top + H;
     const pop = 1 + 0.45 * this.killPop * this.killPop;
@@ -3710,6 +3724,31 @@ export class Hud {
     if (run) {
       this.drawHouseModule(g, c, x0, y, W, s);
       y += HOUSE_H;
+      this.crisp(g, () => {
+        g.fillStyle = CYAN_FAINT;
+        g.fillRect(x0 + pad, y, inner, 1);
+      });
+    }
+    if (diffTier) {
+      const isAce = diffTier === 'ace';
+      const badgeText = isAce ? 'ACE' : 'VETERAN';
+      const badgeColor = isAce ? '#ff4c44' : '#ffb84d';
+      const badgeFill = isAce ? 'rgba(255, 76, 68, 0.16)' : 'rgba(255, 184, 77, 0.14)';
+      const badgeBorder = isAce ? 'rgba(255, 76, 68, 0.55)' : 'rgba(255, 184, 77, 0.55)';
+      const by = y + 8.5 * s;
+      const bw = 64 * s;
+      const bh = 11 * s;
+      const bx = x0 + W - pad - bw;
+      this.text(g, 'THREAT TIER', x0 + pad, by, 6.5 * s, CYAN_LABEL, 'left', JARVIS, inner - bw - 6 * s);
+      this.crisp(g, () => {
+        g.fillStyle = badgeFill;
+        g.fillRect(bx, by - bh / 2, bw, bh);
+        g.strokeStyle = badgeBorder;
+        g.lineWidth = 1;
+        g.strokeRect(bx, by - bh / 2, bw, bh);
+      });
+      this.text(g, badgeText, bx + bw / 2, by, 7 * s, badgeColor, 'center', JARVIS, bw - 4 * s);
+      y += DIFF_H;
       this.crisp(g, () => {
         g.fillStyle = CYAN_FAINT;
         g.fillRect(x0 + pad, y, inner, 1);

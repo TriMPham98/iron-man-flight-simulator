@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import type { DifficultyId } from '../combat/difficulty';
 import type { Drone, DroneType, Round } from '../combat/drones';
 import type { Explosions } from '../combat/explosions';
 import type { Missiles } from '../combat/missiles';
-import type { Hostile, HouseTarget, PlayerTarget } from '../combat/types';
+import type { EnemyScale, Hostile, HouseTarget, PlayerTarget } from '../combat/types';
 import type { Particles } from '../fx/particles';
 import type { EventBus } from '../sim/events';
 
@@ -111,7 +112,7 @@ export interface MissionCombatAdapter {
   readonly playerTarget: PlayerTarget;
   readonly house: HouseTarget;
   spawnDrone(at: THREE.Vector3, heading: THREE.Vector3, type?: DroneType): Drone;
-  spawnHammer?: (near?: THREE.Vector3) => HammerHostile;
+  spawnHammer?: (near?: THREE.Vector3, scale?: EnemyScale) => HammerHostile;
 }
 
 export type MissionCue = 'start' | 'warning' | 'lock' | 'ping' | 'success' | 'fail';
@@ -125,6 +126,7 @@ export interface MissionContext {
   readonly events: Pick<EventBus, 'emit'>;
   readonly padPos: THREE.Vector3;
   readonly hazeUniforms?: Record<string, THREE.IUniform>;
+  difficulty?: DifficultyId;
   awardRd(points: number, reason: string): void;
   playCue?(cue: MissionCue): void;
 }

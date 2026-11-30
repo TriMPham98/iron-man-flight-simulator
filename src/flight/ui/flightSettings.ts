@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import type { FlightApp } from '../app';
+import { DIFFICULTY, type DifficultyId } from '../combat/difficulty';
 import type { Quality, Settings } from './screens';
 
 /**
@@ -99,6 +100,13 @@ export function bindFlightSettings(app: FlightApp): void {
   const apply = (s: Settings) => {
     applyQuality(s.quality);
     audio.setEffectsLevel(s.sfx);
+    const combat = game.combat as { setDifficulty?: (d: DifficultyId) => void; difficulty?: DifficultyId } | undefined;
+    if (combat) {
+      if (typeof combat.setDifficulty === 'function') combat.setDifficulty(s.difficulty);
+      else combat.difficulty = s.difficulty;
+    }
+    if (app.upgrades) app.upgrades.rdMultiplier = DIFFICULTY[s.difficulty].rdMult;
+    if (app.missions) app.missions.difficulty = s.difficulty;
   };
   screens.addSettingsListener(apply);
   apply(screens.settings);

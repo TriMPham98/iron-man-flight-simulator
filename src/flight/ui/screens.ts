@@ -1,4 +1,5 @@
 import './screens.css';
+import { DIFFICULTY, DIFFICULTY_ORDER, isDifficultyId, type DifficultyId } from '../combat/difficulty';
 import { isTouchDevice } from '../sim/touchMath';
 import { HOUSE_REPAIR_COST, MAX_LEVEL, UPGRADES, type RefitRefusal, type Upgrades } from '../sim/upgrades';
 import { deviceProfile, type DeviceTier } from '../../scene/deviceProfile';
@@ -78,6 +79,8 @@ export interface Settings {
   /** Effects volume (0–1). */
   sfx: number;
   quality: Quality;
+  /** Combat & mission difficulty tier ('standard' | 'veteran' | 'ace'). */
+  difficulty: DifficultyId;
   /** Touch screens: on-screen controls opacity (0.2–1). */
   touchOpacity: number;
   /** Touch screens: stick on the right, buttons on the left. */
@@ -88,7 +91,7 @@ export interface Settings {
   uiScale: number;
 }
 
-const DEFAULTS: Settings = { invertY: false, sensitivity: 1, volume: 0.9, sfx: 1, quality: 'ultra', touchOpacity: 0.75, leftHanded: false, showFps: true, uiScale: 1 };
+const DEFAULTS: Settings = { invertY: false, sensitivity: 1, volume: 0.9, sfx: 1, quality: 'ultra', difficulty: 'standard', touchOpacity: 0.75, leftHanded: false, showFps: true, uiScale: 1 };
 
 /** First-run graphics preset: a phone's or tablet's GPU starts lower (the menu still goes up to ULTRA). */
 const TIER_QUALITY: Record<DeviceTier, Quality> = { phone: 'medium', tablet: 'high', desktop: 'ultra' };
@@ -205,6 +208,7 @@ export class Screens {
     const defaults: Settings = { ...DEFAULTS, quality: TIER_QUALITY[deviceProfile().tier] };
     this.settings = { ...defaults, ...(saved ?? {}) };
     if (!(this.settings.quality in QUALITY)) this.settings.quality = defaults.quality;
+    if (!isDifficultyId(this.settings.difficulty)) this.settings.difficulty = defaults.difficulty;
     if (!(this.settings.uiScale >= 0.75 && this.settings.uiScale <= 1.6)) this.settings.uiScale = 1;
     this.root.classList.toggle('touch', this.touch);
     const touchFields = `
@@ -266,6 +270,7 @@ export class Screens {
               <button class="fp-btn" data-act="refit" hidden>R&amp;D REFIT <span class="val" data-rd-pts></span></button>
               <div class="fp-sep"></div>
               <button class="fp-btn" data-tab="controls" role="tab" aria-selected="true" aria-controls="fp-controls">CONTROLS</button>
+              <button class="fp-btn" data-tab="combat" role="tab" aria-selected="false" aria-controls="fp-combat">COMBAT</button>
               <button class="fp-btn" data-tab="audio" role="tab" aria-selected="false" aria-controls="fp-audio">AUDIO</button>
               <button class="fp-btn" data-tab="graphics" role="tab" aria-selected="false" aria-controls="fp-graphics">GRAPHICS</button>
               <div class="fp-sep"></div>
@@ -294,6 +299,15 @@ export class Screens {
                 </div>
               </section>
               <section class="fp-pane" id="fp-rd" aria-label="R&amp;D refit" data-pane="rd"></section>
+              <section class="fp-pane" id="fp-combat" role="tabpanel" data-pane="combat">
+                <div class="fp-h">COMBAT DIFFICULTY</div>
+                <div class="fp-seg fp-seg-3" role="radiogroup" aria-label="Combat difficulty">
+                  ${DIFFICULTY_ORDER
+                    .map((id) => `<button role="radio" data-diff="${id}" aria-checked="false">${DIFFICULTY[id].label}<small>${DIFFICULTY[id].note}</small></button>`)
+                    .join('')}
+                </div>
+                <p class="fp-note">Waves 11+ engage endless threat scaling and compound boss assaults (dual Hammer drones, Dreadnought escorts, Frigate &amp; Siege Tank battlegroups). Higher tiers strengthen hostiles, seeker flare-resistance, and standalone missions while boosting all R&amp;D payouts (1.0× / 1.25× / 1.6×).</p>
+              </section>
               <section class="fp-pane" id="fp-audio" role="tabpanel" data-pane="audio">
                 <div class="fp-h">LEVELS</div>
                 ${pct('volume', 'MASTER', 'fp-vol')}
@@ -362,6 +376,7 @@ export class Screens {
   private set<K extends keyof Settings>(k: K, v: Settings[K]): void {
     this.settings[k] = v;
     this.syncInputs();
+    if (k === 'difficulty') this.renderRefit();
     this.save();
   }
 
@@ -385,6 +400,11 @@ export class Screens {
       b.setAttribute('aria-checked', String(on));
       b.tabIndex = on ? 0 : -1;
     }
+    for (const b of this.pause.querySelectorAll<HTMLElement>('[data-diff]')) {
+      const on = b.dataset.diff === s.difficulty;
+      b.setAttribute('aria-checked', String(on));
+      b.tabIndex = on ? 0 : -1;
+    }
   }
 
   private bindPause(): void {
@@ -404,6 +424,7 @@ export class Screens {
       sw.addEventListener('click', () => this.set(k, !this.settings[k]));
     }
     for (const b of p.querySelectorAll<HTMLElement>('[data-q]')) b.addEventListener('click', () => this.set('quality', b.dataset.q as Quality));
+    for (const b of p.querySelectorAll<HTMLElement>('[data-diff]')) b.addEventListener('click', () => this.set('difficulty', b.dataset.diff as DifficultyId));
     for (const b of p.querySelectorAll<HTMLElement>('[data-tab]')) {
       b.addEventListener('click', () => this.showTab(b.dataset.tab!));
       b.addEventListener('focus', () => this.showTab(b.dataset.tab!));
@@ -579,11 +600,14 @@ export class Screens {
       </div>`;
     }
     const hint = this.touch ? 'TAP THE PRICE TO BUY THE NEXT LEVEL' : 'ENTER BUYS THE NEXT LEVEL';
+    const dp = DIFFICULTY[this.settings.difficulty];
+    const diffLabel = dp.rdMult === 1 ? dp.label : `${dp.label} · +${Math.round((dp.rdMult - 1) * 100)}%`;
     pane.innerHTML = `
       <div class="rd-top">
         <div class="rd-stat"><small>R&amp;D</small><b>${u.state.rd}</b></div>
         <div class="rd-stat"><small>LEVELS</small><b>${u.fitted}/${UPGRADES.length * MAX_LEVEL}</b></div>
         <div class="rd-stat"><small>BEST WAVE</small><b>${u.state.best}</b></div>
+        <div class="rd-stat diff-${dp.id}"><small>DIFFICULTY</small><b>${diffLabel}</b></div>
       </div>
       <p class="fp-note rd-gate${gate ? ' shut' : ''}">${esc(this.refitMsg || gate || '')}${this.refitMsg || gate ? '' : hint}</p>
       <div class="rd-rows">${houseHtml}${rowsHtml}</div>`;
@@ -639,7 +663,7 @@ export class Screens {
   private paneItems(): HTMLElement[] {
     const pane = this.pause.querySelector<HTMLElement>('.fp-pane.on');
     if (!pane) return [];
-    return [...pane.querySelectorAll<HTMLElement>('input.fp-range, .fp-switch, [data-q][aria-checked="true"], .rd-row')];
+    return [...pane.querySelectorAll<HTMLElement>('input.fp-range, .fp-switch, [data-q][aria-checked="true"], [data-diff][aria-checked="true"], .rd-row')];
   }
 
   private focus(el: HTMLElement | undefined, pad = false): void {
@@ -679,6 +703,14 @@ export class Screens {
       const next = qs[Math.min(qs.length - 1, Math.max(0, i + dir))];
       this.set('quality', next);
       this.focus(this.pause.querySelector<HTMLElement>(`[data-q="${next}"]`)!, pad);
+      return true;
+    }
+    if (cur.dataset.diff) {
+      const i = DIFFICULTY_ORDER.indexOf(cur.dataset.diff as DifficultyId);
+      if (dir < 0 && i === 0) return this.toNav(pad);
+      const next = DIFFICULTY_ORDER[Math.min(DIFFICULTY_ORDER.length - 1, Math.max(0, i + dir))];
+      this.set('difficulty', next);
+      this.focus(this.pause.querySelector<HTMLElement>(`[data-diff="${next}"]`)!, pad);
       return true;
     }
     if (cur.hasAttribute('data-fs')) {
