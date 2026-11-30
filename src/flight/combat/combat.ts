@@ -637,7 +637,7 @@ export class Combat {
       this.reactor.handleInput(c.pressed, this.model.pos);
       if (c.pressed.has(HOUSE_PARTY_KEY)) {
         const count: 1 | 2 = this.fittedLevels >= 10 || this.wave >= 3 ? 2 : 1;
-        this.houseParty.deploy(count, this.particles, this.events);
+        this.houseParty.deploy(count, this.events);
       }
     }
     this.reactor.update(dt, this.down > 0 || this.lost);

@@ -233,17 +233,22 @@ describe('Pillar 4B — House Party Protocol (Autonomous Wingmen + Mid-Air Hot-S
   it('deploys 1 autonomous wingman on KeyP (or 2 once >=10 levels fitted) and engages hostiles', () => {
     const h = makeHarness();
     h.combat.fittedLevels = 12;
-    const enemy = h.combat.spawnDrone(new THREE.Vector3(HOME.x + 120, 520, HOME.y), new THREE.Vector3(-1, 0, 0), 'drone');
 
     h.combat.update(1 / 60, 0.1, idleControls([HOUSE_PARTY_KEY]), new THREE.Vector3(0, 0, 1), h.model.pos);
     expect(h.combat.houseParty.activeCount).toBe(2);
     expect(h.log.some((e) => e.kind === 'housePartyLaunch' && e.value === 2)).toBe(true);
 
-    // Step wingmen forward so they fly out and fire repulsors at the hostile
-    for (let i = 0; i < 90; i++) {
+    // The Iron Legion startup on the pad (~6 s for the second unit)
+    for (let i = 0; i < 200; i++) {
       h.combat.update(1 / 30, 0.2 + i / 30, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
     }
-    // They reach it, shoot it, and bring it down
+    expect(h.combat.houseParty.wingmen.every((w) => w.airborne)).toBe(true);
+
+    // Airborne: they go for a hostile, shoot it, and bring it down
+    const enemy = h.combat.spawnDrone(new THREE.Vector3(HOME.x + 120, 520, HOME.y), new THREE.Vector3(-1, 0, 0), 'drone');
+    for (let i = 0; i < 90; i++) {
+      h.combat.update(1 / 30, 7 + i / 30, idleControls(), new THREE.Vector3(0, 0, 1), h.model.pos);
+    }
     expect(enemy.alive).toBe(false);
     expect(h.log.some((e) => e.kind === 'repulsorFire')).toBe(true);
   });

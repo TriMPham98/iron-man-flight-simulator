@@ -776,9 +776,18 @@ export class Soundscape {
         A.play(SFX.sparkCrackle, { at: m.pos, gain: 0.65, ref: 10 });
         break;
       case 'housePartyLaunch':
-        A.play(SFX.thrusterIgnite, { at, gain: 0.95, rate: 0.9, ref: 24 });
-        A.play(SFX.rocket1, { at, gain: 0.75, rate: 0.8, ref: 24, delay: 0.12 });
         A.play(SFX.waveStart, { ui: true, gain: 0.42, rate: 1.15 });
+        break;
+      case 'legionBoot':
+        // Power-on: the servos take up the stance, the reactor hum comes up
+        A.play(SFX.unclampDry, { at, gain: 0.7, rate: 1.1, ref: 14 });
+        A.play(SFX.servoWhir, { at, gain: 0.75, rate: 0.95, ref: 14, delay: 0.15 });
+        A.play(SFX.electricMotor, { at, gain: 0.55, rate: 0.85, ref: 14, delay: 0.35, duration: 1.0 });
+        break;
+      case 'legionIgnite':
+        A.play(SFX.thrusterIgnite, { at, gain: 0.95, rate: 0.95, ref: 24 });
+        A.play(SFX.steamHiss, { at, gain: 0.5, rate: 0.9, ref: 16, delay: 0.1, duration: 0.8 });
+        A.play(SFX.thrusterBurn, { at, gain: 0.6, rate: 0.85, ref: 24, delay: 0.4, duration: 2.6 });
         break;
       case 'hotSwapLaunch':
         A.play(SFX.rocket2, { at, gain: 0.9, rate: 0.82, ref: 25 });

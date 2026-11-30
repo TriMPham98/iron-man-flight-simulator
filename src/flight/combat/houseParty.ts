@@ -14,8 +14,8 @@ import type { Hostile } from './types';
 
 /**
  * House Party Protocol (Pillar 4B):
- *  1. Autonomous Wingmen (`KeyP`): Launches 1–2 JARVIS-piloted spare Mark suits
- *     straight off the Malibu landing pad (Silver Centurion & Heartbreaker liveries).
+ *  1. Autonomous Wingmen (`KeyP`): Wakes 1–2 Iron Legion drone suits on the
+ *     Malibu landing pad, which power up, lift off and pitch into flight.
  *     They orbit the battle space, prioritize threats shelling the Malibu house
  *     (bombers, SAMs, dreadnought cannon), fire repulsor bursts & micro-rockets,
  *     and peel attacking drones off the player for 45 seconds.
@@ -56,41 +56,49 @@ const PEEL_RANGE = 380;
 
 export interface WingmanSuitSpec {
   readonly callsign: string;
+  /** Plating, the trim on it, and the undersuit between plates. */
   readonly primary: number;
-  readonly secondary: number;
-  readonly accent: number;
+  readonly trim: number;
+  readonly under: number;
   readonly glow: THREE.Color;
 }
 
+/** Iron Legion: the house's remote-piloted drone suits, silver-white plate with red trim. */
 const WINGMAN_SPECS: readonly WingmanSuitSpec[] = [
-  {
-    callsign: 'MK XXXIII · CENTURION',
-    primary: 0x9b1818,
-    secondary: 0xc8cfd8,
-    accent: 0x262b33,
-    glow: new THREE.Color(0.55, 0.92, 1.0),
-  },
-  {
-    callsign: 'MK XVII · HEARTBREAKER',
-    primary: 0x8f1814,
-    secondary: 0xd8a842,
-    accent: 0x23262c,
-    glow: new THREE.Color(1.0, 0.85, 0.45),
-  },
+  { callsign: 'IRON LEGION · IL-01', primary: 0xc9ced6, trim: 0x9b1818, under: 0x2a2e35, glow: new THREE.Color(0.72, 0.9, 1.0) },
+  { callsign: 'IRON LEGION · IL-02', primary: 0xbfc5ce, trim: 0x9b1818, under: 0x2a2e35, glow: new THREE.Color(0.72, 0.9, 1.0) },
 ];
+
+/** Boot exhaust: a flame cone under each sole, its top at the sole (scaled down the boot axis by thrust). */
+const PLUME_LEN = 0.9;
+let plumeGeo: THREE.BufferGeometry | null = null;
+function bootPlumeGeometry(): THREE.BufferGeometry {
+  return (plumeGeo ??= merge(
+    [-1, 1].map((s) => new THREE.ConeGeometry(0.075, PLUME_LEN, 10, 1, true).rotateX(Math.PI).translate(s * 0.14, -PLUME_LEN / 2, 0)),
+  ));
+}
 
 let sharedGlowMat: THREE.MeshStandardMaterial | null = null;
 function wingmanGlowMat(): THREE.MeshStandardMaterial {
   return (sharedGlowMat ??= glowMaterial());
 }
 
-const geoBySpec = new Map<string, { body: THREE.BufferGeometry; glow: THREE.BufferGeometry }>();
+/** Glow parts: eyes and chest (lit at boot), and the palm and boot jets (lit with thrust). */
+interface WingmanGeometry {
+  body: THREE.BufferGeometry;
+  lights: THREE.BufferGeometry;
+  jets: THREE.BufferGeometry;
+}
 
-function wingmanGeometry(spec: WingmanSuitSpec) {
+const geoBySpec = new Map<string, WingmanGeometry>();
+
+function wingmanGeometry(spec: WingmanSuitSpec): WingmanGeometry {
   const cached = geoBySpec.get(spec.callsign);
   if (cached) return cached;
   const body: THREE.BufferGeometry[] = [];
-  const glow: THREE.BufferGeometry[] = [];
+  const lights: THREE.BufferGeometry[] = [];
+  const jets: THREE.BufferGeometry[] = [];
+  const { primary, trim, under } = spec;
 
   const ring = (y: number, w: number, fz: number, bz: number): V3[] => [
     [0, y, fz],
@@ -98,43 +106,52 @@ function wingmanGeometry(spec: WingmanSuitSpec) {
     [0, y, bz],
     [-w, y, 0],
   ];
-  // Helmet
+  // Helmet: a squarer drone faceplate, red crown, slit eyes
   body.push(
-    loft([ring(0.78, 0.1, 0.13, -0.1), ring(0.96, 0.125, 0.15, -0.13), ring(1.12, 0.06, 0.07, -0.08)], (_e, s) =>
-      s >= 1 ? spec.primary : spec.secondary,
+    loft([ring(0.78, 0.105, 0.135, -0.1), ring(0.96, 0.13, 0.155, -0.13), ring(1.12, 0.065, 0.075, -0.08)], (_e, s) =>
+      s >= 1 ? trim : primary,
     ),
-    box(0.11, 0.07, 0.05, spec.secondary, 0, 0.92, 0.12),
+    box(0.12, 0.08, 0.05, primary, 0, 0.91, 0.125),
+    box(0.03, 0.12, 0.06, trim, 0, 1.03, 0.1),
   );
-  // Eyes
   for (const s of [-1, 1]) {
-    glow.push(paint(new THREE.BoxGeometry(0.05, 0.018, 0.02).translate(s * 0.04, 0.97, 0.145), spec.glow, 6));
+    lights.push(paint(new THREE.BoxGeometry(0.055, 0.014, 0.02).translate(s * 0.042, 0.975, 0.15), spec.glow, 6));
   }
-  // Chest & torso
+  // Torso: plated chest with a red keel, dark waist, plated hips
   body.push(
-    frustum({ hw0: 0.17, z0: 0.12, z1: -0.11, y0: 0.14, hw1: 0.28, z2: 0.18, z3: -0.16, y1: 0.68 }, (e) =>
-      e === 0 ? spec.primary : spec.secondary,
-    ),
-    frustum({ hw0: 0.18, z0: 0.12, z1: -0.11, y0: -0.06, hw1: 0.16, z2: 0.11, z3: -0.1, y1: 0.16 }, spec.accent),
-    frustum({ hw0: 0.14, z0: 0.1, z1: -0.1, y0: -0.16, hw1: 0.2, z2: 0.13, z3: -0.12, y1: -0.04 }, spec.primary),
+    frustum({ hw0: 0.18, z0: 0.12, z1: -0.11, y0: 0.14, hw1: 0.3, z2: 0.19, z3: -0.16, y1: 0.68 }, (e) => (e === 0 ? primary : under)),
+    box(0.05, 0.4, 0.03, trim, 0, 0.36, 0.17),
+    frustum({ hw0: 0.17, z0: 0.11, z1: -0.1, y0: -0.06, hw1: 0.16, z2: 0.11, z3: -0.1, y1: 0.16 }, under),
+    frustum({ hw0: 0.15, z0: 0.1, z1: -0.1, y0: -0.16, hw1: 0.2, z2: 0.13, z3: -0.12, y1: -0.04 }, primary),
   );
-  // Chest Arc Reactor
-  glow.push(paint(new THREE.CircleGeometry(0.075, 12).translate(0, 0.45, 0.195), spec.glow, 8));
+  // Chest light: a trapezoid, not a round reactor
+  const chest = new THREE.Shape();
+  chest.moveTo(-0.09, 0.05);
+  chest.lineTo(0.09, 0.05);
+  chest.lineTo(0.05, -0.05);
+  chest.lineTo(-0.05, -0.05);
+  chest.closePath();
+  lights.push(paint(new THREE.ShapeGeometry(chest).translate(0, 0.5, 0.2), spec.glow, 8));
 
-  // Shoulders, arms & legs
+  // Shoulders (red caps), arms, legs
   for (const s of [-1, 1]) {
     body.push(
-      box(0.18, 0.16, 0.22, spec.secondary, s * 0.31, 0.62, 0),
-      box(0.11, 0.52, 0.12, spec.primary, s * 0.34, 0.26, 0.04),
-      box(0.1, 0.12, 0.1, spec.secondary, s * 0.34, -0.04, 0.06),
-      box(0.14, 0.46, 0.16, spec.secondary, s * 0.14, -0.38, 0),
-      box(0.13, 0.48, 0.17, spec.primary, s * 0.14, -0.84, 0.02),
+      box(0.2, 0.17, 0.23, primary, s * 0.32, 0.62, 0),
+      box(0.21, 0.05, 0.24, trim, s * 0.32, 0.72, 0),
+      box(0.11, 0.52, 0.12, under, s * 0.35, 0.26, 0.04),
+      box(0.12, 0.3, 0.13, primary, s * 0.35, 0.12, 0.045),
+      box(0.1, 0.12, 0.1, primary, s * 0.35, -0.04, 0.06),
+      box(0.15, 0.46, 0.17, primary, s * 0.14, -0.38, 0),
+      box(0.13, 0.48, 0.17, under, s * 0.14, -0.84, 0.02),
+      box(0.14, 0.32, 0.175, primary, s * 0.14, -0.78, 0.025),
+      box(0.145, 0.04, 0.18, trim, s * 0.14, -0.6, 0.025),
     );
-    glow.push(
-      paint(new THREE.CircleGeometry(0.042, 8).rotateX(Math.PI / 2).translate(s * 0.34, -0.105, 0.06), spec.glow, 6),
-      paint(new THREE.CircleGeometry(0.062, 8).rotateX(Math.PI / 2).translate(s * 0.14, -1.09, 0), spec.glow, 7),
+    jets.push(
+      paint(new THREE.CircleGeometry(0.042, 8).rotateX(Math.PI / 2).translate(s * 0.35, -0.105, 0.06), spec.glow, 6),
+      paint(new THREE.CircleGeometry(0.062, 8).rotateX(Math.PI / 2).translate(s * 0.14, -1.09, 0), new THREE.Color(1.0, 0.85, 0.6), 7),
     );
   }
-  const built = { body: merge(body), glow: merge(glow) };
+  const built = { body: merge(body), lights: merge(lights), jets: merge(jets) };
   geoBySpec.set(spec.callsign, built);
   return built;
 }
@@ -170,6 +187,27 @@ export interface WingmanBolt {
   target: Hostile | null;
 }
 
+/**
+ * An Iron Legion unit's startup on the pad, in seconds from its own start
+ * (each unit is staggered by {@link LEGION_STAGGER}): it stands dark, its eyes
+ * and chest light flicker on, the boot jets spool and catch on the pad, it
+ * climbs out in a slow hover, then pitches over and accelerates into flight.
+ */
+export const LEGION_STAGGER = 0.7;
+export const LEGION_BOOT = 1.3;
+export const LEGION_IGNITE = 0.9;
+export const LEGION_LIFT = 1.7;
+export const LEGION_TRANSITION = 1.5;
+/** Hover climb rate at the end of the lift (m/s), and the speed the pitch-over reaches (m/s). */
+const LIFT_CLIMB = 9;
+const TRANSITION_SPEED = 150;
+/** Prone flight: how far the body tips forward inside the heading wrapper (rad). */
+const PRONE = 1.38;
+/** Standing on the pad: the body's centre sits this far above the deck (the boot soles at -1.09). */
+const STAND_H = 1.12;
+
+export type LegionPhase = 'standby' | 'boot' | 'ignite' | 'liftoff' | 'transition' | 'flight';
+
 export class WingmanSuit {
   readonly mesh = new THREE.Group();
   readonly pos = new THREE.Vector3();
@@ -179,17 +217,39 @@ export class WingmanSuit {
   returning = false;
   done = false;
   target: Hostile | null = null;
+  /** Seconds since deploy; the startup runs off this, after this unit's stagger. */
+  age = 0;
   private fireT = 0.6;
   private missileT = 2.5;
   private retargetT = 0;
   private trailT = 0;
+  private jetT = 0;
+  private lastPhase: LegionPhase = 'standby';
+  private readonly startDelay: number;
+  private readonly pad = new THREE.Vector3();
+  /** Which way it faces on the pad and pitches over toward (flat, unit). */
+  private readonly heading = new THREE.Vector3(0, 0, 1);
   private readonly orbitSide: number;
   private readonly orbitPhase: number;
+  private readonly body = new THREE.Group();
   private readonly bodyMat: THREE.MeshStandardMaterial;
+  private readonly lightsMat = glowMaterial();
+  private readonly jetsMat = glowMaterial();
+  private readonly plumeMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.0, 0.72, 0.42).multiplyScalar(3),
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  private readonly plume: THREE.Mesh;
   private readonly _v = new THREE.Vector3();
   private readonly _w = new THREE.Vector3();
   private readonly _m = new THREE.Matrix4();
   private readonly _q = new THREE.Quaternion();
+  private readonly _foot = new THREE.Vector3();
+  private readonly _down = new THREE.Vector3();
 
   constructor(
     readonly index: number,
@@ -200,17 +260,39 @@ export class WingmanSuit {
     this.callsign = spec.callsign;
     this.orbitSide = index % 2 === 0 ? 1 : -1;
     this.orbitPhase = index * Math.PI;
+    this.startDelay = index * LEGION_STAGGER;
     const g = wingmanGeometry(spec);
-    this.bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.72, roughness: 0.28 });
-    const body = new THREE.Group();
-    body.add(new THREE.Mesh(g.body, this.bodyMat), new THREE.Mesh(g.glow, wingmanGlowMat()));
-    // Prone flight orientation inside outer lookAt wrapper
-    body.rotation.x = 1.38;
-    this.mesh.add(body);
+    this.bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.78, roughness: 0.24 });
+    this.lightsMat.emissiveIntensity = 0;
+    this.jetsMat.emissiveIntensity = 0;
+    this.plume = new THREE.Mesh(bootPlumeGeometry(), this.plumeMat);
+    this.plume.position.y = -1.1;
+    this.plume.visible = false;
+    this.body.add(new THREE.Mesh(g.body, this.bodyMat), new THREE.Mesh(g.lights, this.lightsMat), new THREE.Mesh(g.jets, this.jetsMat), this.plume);
+    this.mesh.add(this.body);
     if (hazeUniforms && Object.keys(hazeUniforms).length > 0) hazeAll(this.mesh, hazeUniforms);
-    this.pos.copy(spawnPos);
-    this.vel.set((index === 0 ? -1 : 1) * 18, 95, 20);
-    this.mesh.position.copy(this.pos);
+    // Standing on the deck, powered down
+    this.pad.copy(spawnPos);
+    this.pad.y = spawnPos.y + STAND_H;
+    this.pos.copy(this.pad);
+    this.vel.set(0, 0, 0);
+    this.orient();
+  }
+
+  /** Where it is in the startup (or 'flight' once it has flown off). */
+  get phase(): LegionPhase {
+    const t = this.age - this.startDelay;
+    if (t < 0) return 'standby';
+    if (t < LEGION_BOOT) return 'boot';
+    if (t < LEGION_BOOT + LEGION_IGNITE) return 'ignite';
+    if (t < LEGION_BOOT + LEGION_IGNITE + LEGION_LIFT) return 'liftoff';
+    if (t < LEGION_BOOT + LEGION_IGNITE + LEGION_LIFT + LEGION_TRANSITION) return 'transition';
+    return 'flight';
+  }
+
+  /** Airborne and free to fight. */
+  get airborne(): boolean {
+    return this.phase === 'flight';
   }
 
   update(
@@ -225,6 +307,15 @@ export class WingmanSuit {
     events: EventBus,
   ): void {
     if (this.done) return;
+    this.age += dt;
+    const phase = this.phase;
+    if (phase !== 'flight') {
+      this.startup(dt, phase, playerPos, particles, events);
+      return;
+    }
+    this.lightsMat.emissiveIntensity = 1;
+    this.jetsMat.emissiveIntensity = 0.85;
+    this.setPlume(0.8);
     this.life -= dt;
     if (this.life <= 0) this.returning = true;
 
@@ -340,7 +431,119 @@ export class WingmanSuit {
     this.emitTrail(dt, particles);
   }
 
+  /** Standing, booting, lifting off, pitching over: everything before it is free to fight. */
+  private startup(dt: number, phase: LegionPhase, playerPos: THREE.Vector3, particles: Particles, events: EventBus): void {
+    const t = this.age - this.startDelay;
+    if (phase !== this.lastPhase) {
+      this.lastPhase = phase;
+      if (phase === 'boot') {
+        // Face the fight (the player), or straight off the pad if they're standing on it
+        const flat = this._v.copy(playerPos).sub(this.pad).setY(0);
+        if (flat.lengthSq() > 30 * 30) this.heading.copy(flat.normalize());
+        else this.heading.set(this.orbitSide * 0.5, 0, 1).normalize();
+        events.emit('legionBoot', { at: this.pos, value: this.index });
+      } else if (phase === 'ignite') {
+        events.emit('legionIgnite', { at: this.pos, value: this.index });
+      } else if (phase === 'liftoff') {
+        particles.burst('dust', this.footAt(0), 6, 9, new THREE.Vector3(0, 0.3, 0), 1, { scale: 0.45, life: 1.2 });
+      }
+    }
+
+    let lean = 0;
+    let thrust = 0;
+    if (phase === 'standby') {
+      this.lightsMat.emissiveIntensity = 0;
+    } else if (phase === 'boot') {
+      // Lights flicker, catch, then settle to full
+      const p = t / LEGION_BOOT;
+      const flick = p < 0.55 ? (Math.sin(t * 61 + this.index * 2.3) * Math.sin(t * 23) > 0.15 ? 1 : 0.12) : 1;
+      this.lightsMat.emissiveIntensity = THREE.MathUtils.smoothstep(p, 0.1, 0.8) * flick;
+    } else {
+      this.lightsMat.emissiveIntensity = 1;
+    }
+
+    if (phase === 'ignite') {
+      // Jets spool on the deck: sputter, then a steady burn, still standing
+      const p = (t - LEGION_BOOT) / LEGION_IGNITE;
+      const sputter = p < 0.45 ? 0.35 + 0.65 * Math.abs(Math.sin(t * 37 + this.index)) : 1;
+      thrust = (0.25 + 0.55 * p) * sputter;
+      this.pos.copy(this.pad);
+      this.vel.set(0, 0, 0);
+    } else if (phase === 'liftoff') {
+      // A slow hover climb, a little wander that the stabilisers trim out
+      const p = (t - LEGION_BOOT - LEGION_IGNITE) / LEGION_LIFT;
+      thrust = 0.9 + 0.1 * p;
+      const settle = (1 - p) * 1.6;
+      this.vel.set(
+        Math.sin(t * 3.1 + this.index) * settle,
+        LIFT_CLIMB * THREE.MathUtils.smoothstep(p, 0, 0.6),
+        Math.cos(t * 2.7 + this.index * 1.7) * settle,
+      );
+      this.pos.addScaledVector(this.vel, dt);
+      lean = 0.06 * p;
+    } else if (phase === 'transition') {
+      // Pitch over and go: the climb carries on while the speed builds along the heading
+      const p = (t - LEGION_BOOT - LEGION_IGNITE - LEGION_LIFT) / LEGION_TRANSITION;
+      const ease = p * p * (3 - 2 * p);
+      thrust = 1;
+      this.vel.copy(this.heading).multiplyScalar(TRANSITION_SPEED * ease);
+      this.vel.y = THREE.MathUtils.lerp(LIFT_CLIMB, 22, ease);
+      this.pos.addScaledVector(this.vel, dt);
+      lean = THREE.MathUtils.lerp(0.06, PRONE, ease);
+    }
+    this.jetsMat.emissiveIntensity = thrust;
+    this.setPlume(thrust);
+    this.body.rotation.x = lean;
+    this.orientHeading();
+    this.emitJets(dt, thrust, particles);
+  }
+
+  /** The exhaust flames: longer and brighter with thrust, with a fast flicker. */
+  private setPlume(thrust: number): void {
+    this.plume.visible = thrust > 0.05;
+    if (!this.plume.visible) return;
+    const flick = 0.85 + 0.15 * Math.sin(this.age * 83 + this.index * 3.1) * Math.sin(this.age * 47);
+    this.plume.scale.set(0.6 + 0.4 * thrust, Math.max(0.05, thrust * flick), 0.6 + 0.4 * thrust);
+    this.plumeMat.opacity = Math.min(1, 0.35 + 0.65 * thrust);
+  }
+
+  /** World position of a boot sole (side -1 / 1; 0 for between them). */
+  private footAt(side: number): THREE.Vector3 {
+    return this._foot.set(side * 0.14, -1.12, 0).applyEuler(this.body.rotation).applyQuaternion(this.mesh.quaternion).add(this.pos);
+  }
+
+  /** Boot exhaust while it lifts off: a hot core and a plume pushed out along the boot axis. */
+  private emitJets(dt: number, thrust: number, particles: Particles): void {
+    if (thrust <= 0.05) return;
+    this.jetT += dt;
+    const down = this._down.set(0, -1, 0).applyEuler(this.body.rotation).applyQuaternion(this.mesh.quaternion).multiplyScalar(14 * thrust);
+    const onDeck = this.pos.y - this.pad.y < 3;
+    while (this.jetT >= 0.03) {
+      this.jetT -= 0.03;
+      for (const s of [-1, 1]) {
+        const at = this.footAt(s);
+        particles.emit('plasma', at, down, { scale: 0.35 * thrust, life: 0.14 });
+        particles.emit('fire', at, down, { scale: 0.22 * thrust, life: 0.18 });
+      }
+      if (onDeck && Math.random() < 0.12) particles.emit('dust', this.footAt(0), undefined, { scale: 0.35, life: 0.7 });
+    }
+  }
+
+  /** Upright on the heading (the startup): the body's lean does the pitching. */
+  private orientHeading(): void {
+    this._m.lookAt(new THREE.Vector3(), this.heading, new THREE.Vector3(0, 1, 0));
+    this._q.setFromRotationMatrix(this._m);
+    this._q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+    this.mesh.position.copy(this.pos);
+    this.mesh.quaternion.copy(this._q);
+  }
+
   private orient(): void {
+    if (this.phase !== 'flight') {
+      this.orientHeading();
+      return;
+    }
+    this.body.rotation.x = PRONE;
     const dir = this._v.copy(this.vel);
     if (dir.lengthSq() < 1) dir.set(0, 0, 1);
     else dir.normalize();
@@ -357,6 +560,13 @@ export class WingmanSuit {
       this.trailT -= 0.045;
       particles.emit('trail', this.pos, undefined, { scale: 0.45, life: 0.6 });
     }
+  }
+
+  dispose(): void {
+    this.bodyMat.dispose();
+    this.lightsMat.dispose();
+    this.jetsMat.dispose();
+    this.plumeMat.dispose();
   }
 }
 
@@ -447,25 +657,22 @@ export class HousePartyManager {
     return this.cooldown <= 0 && this.activeCount === 0;
   }
 
-  /** Deploy 1 (or 2 with ≥10 fitted levels / wave ≥ 4) autonomous House Party suits from Malibu. */
-  deploy(count: 1 | 2, particles: Particles, events: EventBus): boolean {
+  /** Wake 1 (or 2) Iron Legion units on the Malibu pad; each runs its startup, then flies off to fight. */
+  deploy(count: 1 | 2, events: EventBus): boolean {
     if (!this.ready) return false;
     this.cooldown = HOUSE_PARTY_COOLDOWN;
     for (let i = 0; i < count; i++) {
       const offsetX = count === 2 ? (i === 0 ? -5.5 : 5.5) : 0;
-      const at = new THREE.Vector3(PAD.x + offsetX, PAD_Y + 2.5, PAD.y);
-      const w = new WingmanSuit(i, at, this.hazeUniforms);
+      const w = new WingmanSuit(i, new THREE.Vector3(PAD.x + offsetX, PAD_Y, PAD.y), this.hazeUniforms);
       this.wingmen.push(w);
       this.group.add(w.mesh);
-      particles.burst('dust', at, 14, 12, new THREE.Vector3(0, 1, 0), 1);
-      particles.burst('spark', at, 12, 10, new THREE.Vector3(0, 1, 0), 1);
     }
     events.emit('housePartyLaunch', { at: new THREE.Vector3(PAD.x, PAD_Y + 4, PAD.y), value: count });
     events.emit('jarvis', {
       text:
         count === 2
-          ? 'House Party Protocol engaged, sir. Silver Centurion and Heartbreaker airborne from Malibu.'
-          : 'House Party Protocol engaged, sir. Silver Centurion inbound from the Malibu bay.',
+          ? 'House Party Protocol, sir. Waking two Iron Legion units on the pad.'
+          : 'House Party Protocol, sir. Waking an Iron Legion unit on the pad.',
     });
     return true;
   }
@@ -542,11 +749,12 @@ export class HousePartyManager {
       if (!wasReturning && w.returning) anyReturningNow = true;
       if (w.done) {
         this.group.remove(w.mesh);
+        w.dispose();
         this.wingmen.splice(i, 1);
       }
     }
     if (anyReturningNow && this.activeCount === 0) {
-      events.emit('jarvis', { text: 'House Party units returning to the Malibu bay, sir.' });
+      events.emit('jarvis', { text: 'Iron Legion returning to the Malibu bay, sir.' });
     }
 
     // Update wingman repulsor bolts: they bend onto their target and are swept
@@ -671,7 +879,10 @@ export class HousePartyManager {
   }
 
   reset(): void {
-    for (const w of this.wingmen) this.group.remove(w.mesh);
+    for (const w of this.wingmen) {
+      this.group.remove(w.mesh);
+      w.dispose();
+    }
     this.wingmen.length = 0;
     this.bolts.length = 0;
     this.cooldown = 0;

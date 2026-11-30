@@ -505,7 +505,7 @@ export class Hud {
         this.showBanner('PAYLOAD DETONATED', e.value ? `CHAIN AIRBURST · +${e.value} ESCORT${e.value === 1 ? '' : 'S'}` : 'BOMB BAY CRITICAL', AMBER, true);
         break;
       case 'housePartyLaunch':
-        this.showBanner('HOUSE PARTY', e.value === 2 ? 'CENTURION & HEARTBREAKER AIRBORNE' : 'SILVER CENTURION AIRBORNE', CYAN, true);
+        this.showBanner('HOUSE PARTY', e.value === 2 ? 'IRON LEGION · 2 UNITS POWERING UP' : 'IRON LEGION · UNIT POWERING UP', CYAN, true);
         break;
       case 'hotSwapLaunch':
         this.showBanner('HOT-SWAP INBOUND', 'STEER INTO POD OR PRESS P', AMBER, false);

@@ -101,6 +101,9 @@ export type SimEventKind =
   | 'repulsorPulse'
   | 'reactivePulse'
   | 'housePartyLaunch'
+  /** An Iron Legion unit on the pad: its lights come on (value = unit index), then its jets catch. */
+  | 'legionBoot'
+  | 'legionIgnite'
   | 'hotSwapLaunch'
   | 'hotSwapCatch'
   // Lateral Strafe & Close-Quarters
