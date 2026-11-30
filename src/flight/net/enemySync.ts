@@ -307,13 +307,23 @@ export class EnemySync {
         const h = parts[i];
         if (!h) return;
         if (h.alive && !s.alive) kill(h);
-        else if (h.alive) h.hp = s.hp;
+        else if (h.alive) this.setHp(h, s.hp);
       });
       return;
     }
     const h = p.body as Hostile;
     if (h.alive && !b.alive) kill(h);
-    else if (h.alive) h.hp = b.hp;
+    else if (h.alive) this.setHp(h, b.hp);
+  }
+
+  /**
+   * The host's hp onto a puppet. The host scales its enemies' health (wave,
+   * difficulty) and the puppet was built at the base: when the host's hp runs
+   * past the puppet's max, the max follows it, so the health bars never overflow.
+   */
+  private setHp(h: Hostile, hp: number): void {
+    if (hp > h.maxHp) (h as { maxHp: number }).maxHp = hp;
+    h.hp = hp;
   }
 
   private readonly _v = new THREE.Vector3();

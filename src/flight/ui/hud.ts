@@ -37,6 +37,7 @@ const CYAN_LABEL = 'rgba(150, 236, 255, 0.66)';
 const WHITE = 'rgba(235, 250, 255, 0.95)';
 const AMBER = 'rgba(255, 184, 77, 0.95)';
 const RED = 'rgba(255, 70, 60, 0.95)';
+const PEER_GREEN = 'rgba(100, 245, 168, 0.95)';
 /** How long the ground-pound prompt spends solving the dive before it reads as flown (s). */
 const POUND_SOLVE = 0.5;
 const GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -347,6 +348,8 @@ export class Hud {
   textScale = 1;
   /** A multiplayer duel's score (set by the app; null outside one): on the radar's plate in place of the wave tally. */
   duel: { me: number; them: number; foe: string } | null = null;
+  /** The other pilot in a multiplayer room (set by the app each frame): their blip on the radar. */
+  peer: { pos: THREE.Vector3; foe: boolean } | null = null;
   /** Wall-clock frame times (ms, a ring), the window being averaged, and what the readout shows. */
   private readonly frameMs = new Float32Array(FPS_BARS);
   private frameHead = 0;
@@ -3089,7 +3092,7 @@ export class Hud {
       g.fillStyle = track;
       g.fillRect(x, y, w, h);
       g.fillStyle = color;
-      g.fillRect(x, y, w * frac, h);
+      g.fillRect(x, y, w * THREE.MathUtils.clamp(frac, 0, 1), h);
     });
   }
 
@@ -3659,6 +3662,19 @@ export class Hud {
       if (c.houseParty.hotSwapActive) plot(c.houseParty.podPos, WHITE, 5 * s);
       for (const ms of c.threats()) plot(ms.pos, WHITE, 3 * s);
       for (const ms of c.missiles.strikes()) plot(ms.pos, AMBER, 2.5 * s);
+      // The other pilot: their own chevron, green as a wingman, red as a duel's foe
+      if (this.peer) {
+        const { px, py } = place(this.peer.pos);
+        const k = 5 * s;
+        g.fillStyle = this.peer.foe ? RED : PEER_GREEN;
+        g.beginPath();
+        g.moveTo(px, py - k);
+        g.lineTo(px + k * 0.8, py + k * 0.7);
+        g.lineTo(px, py + k * 0.25);
+        g.lineTo(px - k * 0.8, py + k * 0.7);
+        g.closePath();
+        g.fill();
+      }
       g.fillStyle = WHITE;
       g.beginPath();
       g.moveTo(x, y - 6 * s);

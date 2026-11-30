@@ -688,6 +688,8 @@ export class FlightApp {
         ? `RETURN TO THE PAD TO REFIT · ${this.upgrades.state.rd} R&D`
         : null;
     hud.duel = this.multiplayer?.duel ?? null;
+    const mpPeer = this.multiplayer?.peer;
+    hud.peer = mpPeer && mpPeer.mesh.visible ? { pos: mpPeer.pos, foe: this.multiplayer?.mode === 'duel' } : null;
     hud.draw(dt, camera, game.model, game.combat, game.ground, game.rig.mode === 'helmet');
     this.missionHud.update(camera, game.model.pos, this.missions.telemetry, this.engaged && !director && !cinematic);
     // (the wingman's marker never sits over a menu: pause, refit, missions or the uplink drawer)

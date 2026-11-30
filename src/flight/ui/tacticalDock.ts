@@ -29,8 +29,10 @@ const DOCK_STYLES = /* css */ `
   top: calc(68px + env(safe-area-inset-top, 0px));
   left: calc(14px + env(safe-area-inset-left, 0px));
 }
+/* The MISSIONS / ROOM pills stay out of the view (J, M and the pause menu
+   open them); only the cards under them (the 2nd pilot's link) show */
 .ftd-pills {
-  display: flex;
+  display: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;

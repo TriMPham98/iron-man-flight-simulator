@@ -836,6 +836,8 @@ export class MultiplayerSession {
       streaks: g.combat.streaks,
       hazeUniforms: this.hazeUniforms,
     });
+    // (their flares glow as this camera sees them, not as their own eye does)
+    pilot.weapons.viewEye = g.rig.camera.position;
     this.spareSuit = null;
     this.group.remove(standIn.mesh);
     standIn.dispose();

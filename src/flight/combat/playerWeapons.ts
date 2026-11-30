@@ -350,6 +350,13 @@ export class PlayerWeapons {
   private siloArming = 0;
   private reloadT = 0;
   private flareSalvo = 0;
+  /**
+   * Where the frame is seen from, when that isn't this suit's own eye (a
+   * multiplayer wingman's cosmetic copy: the local camera). The flares' halo
+   * thins near the viewer, so it must be the viewer's, or the other pilot's
+   * flares would burn dim beside their suit.
+   */
+  viewEye: THREE.Vector3 | null = null;
   private flareT = 0;
   private flareHold = 0;
   /** Rounds fired this salvo (the fan's sweep). */
@@ -1829,7 +1836,7 @@ export class PlayerWeapons {
       const cool = 1 - THREE.MathUtils.smoothstep(left, 0, FLARE_COOL);
       // (the halo thins out close to the eye rather than whiting out the
       // frame: the core streak still burns)
-      const near = THREE.MathUtils.smoothstep(f.pos.distanceTo(this.eye), 1.5, 9);
+      const near = THREE.MathUtils.smoothstep(f.pos.distanceTo(this.viewEye ?? this.eye), 1.5, 9);
       f.sprite.material.color.copy(FLARE_HOT).lerp(FLARE_EMBER, cool).multiplyScalar(f.glow * (0.15 + 0.85 * near));
       f.sprite.position.copy(f.pos);
       f.sprite.scale.setScalar((2 + 1 * flick) * Math.sqrt(burn) * (1 - 0.5 * cool) + 0.01);

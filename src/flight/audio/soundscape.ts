@@ -825,14 +825,14 @@ export class Soundscape {
         break;
       case 'flareSalvo':
         if (wm) {
-          A.play(SFX.ratchet, { at: m.pos, gain: 0.45, rate: 1.15, ref: 6, duration: 0.45 });
-          A.play(SFX.electricMotor, { at: m.pos, gain: 0.32, rate: 1.25, ref: 6, duration: 0.85 });
+          A.play(SFX.ratchet, { at: m.pos, gain: 0.495, rate: 1.15, ref: 6, duration: 0.45 });
+          A.play(SFX.electricMotor, { at: m.pos, gain: 0.352, rate: 1.25, ref: 6, duration: 0.85 });
         } else {
-          A.play(SFX.electricMotor, { at: m.pos, gain: 0.35, rate: 1.6, ref: 6, duration: 0.9 });
+          A.play(SFX.electricMotor, { at: m.pos, gain: 0.385, rate: 1.6, ref: 6, duration: 0.9 });
         }
         break;
       case 'flarePop':
-        A.play(SFX.flarePop, { at, gain: wm ? 0.68 : 0.6, rate: wm ? 0.78 : 1, vary: 0.12, ref: 8 });
+        A.play(SFX.flarePop, { at, gain: wm ? 0.748 : 0.66, rate: wm ? 0.78 : 1, vary: 0.12, ref: 8 });
         break;
       case 'explosion':
         A.play(SFX.explosionNear, { at, gain: 1, vary: 0.08, ref: 40, echo: 0.3 });
@@ -1153,7 +1153,8 @@ export class Soundscape {
     this.lockTone?.set(seek === 3 ? 0.3 : 0, 1, 8000);
     // Missile warning: the RWR's rising sweep from the side the nearest
     // seeker is coming from, quickening as it closes — half a second apart
-    // at five seconds out, six a second in the last one
+    // at five seconds out, six a second in the last one — and swelling
+    // louder and sharper as it does
     let tgo = Infinity;
     for (const t of combat.threats()) {
       const r = this._r.copy(t.pos).sub(m.pos);
@@ -1171,13 +1172,15 @@ export class Soundscape {
         this.warnT = THREE.MathUtils.clamp(0.1 * tgo, 0.16, 0.5);
         const at = this._w.sub(cam.position).normalize().multiplyScalar(3).add(cam.position);
         // Fast sweeps are cut short so they stay separate
-        A.play(SFX.rwrChirp, { at, ref: 3, propagate: false, gain: 0.5, duration: Math.min(0.225, 0.8 * this.warnT) });
+        const close = 1 - THREE.MathUtils.smoothstep(tgo, 0.8, 8);
+        A.play(SFX.rwrChirp, { at, ref: 3, propagate: false, gain: 0.3 + 0.55 * close, rate: 1 + 0.15 * close, duration: Math.min(0.225, 0.8 * this.warnT) });
       }
       this.lockT = 0;
     } else {
       this.warnT = 0;
       // Nothing in the air yet, but a fire-control radar (a SAM truck, the
-      // frigate's guns) has the suit: a low double beep every 1.2 s from its side
+      // frigate's guns) has the suit: a low double beep from its side, every
+      // 1.2 s far off, quicker and louder the closer the radar is
       let near = Infinity;
       for (const p of combat.trackers()) {
         const d = p.distanceToSquared(m.pos);
@@ -1189,9 +1192,10 @@ export class Soundscape {
       if (near < Infinity) {
         this.lockT -= dt;
         if (this.lockT <= 0) {
-          this.lockT = 1.2;
+          const close = 1 - THREE.MathUtils.smoothstep(Math.sqrt(near), 600, 5000);
+          this.lockT = 1.2 - 0.55 * close;
           const at = this._l.sub(cam.position).normalize().multiplyScalar(3).add(cam.position);
-          for (const delay of [0, 0.2]) A.play(SFX.rwrPulse, { at, ref: 3, propagate: false, gain: 0.3, rate: 0.84, delay, duration: 0.15 });
+          for (const delay of [0, 0.2]) A.play(SFX.rwrPulse, { at, ref: 3, propagate: false, gain: 0.2 + 0.3 * close, rate: 0.84 + 0.1 * close, delay, duration: 0.15 });
         }
       } else {
         this.lockT = 0;
