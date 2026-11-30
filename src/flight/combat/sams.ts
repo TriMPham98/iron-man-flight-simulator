@@ -5,7 +5,7 @@ import type { Heightfield } from '../world/heightfield';
 import type { Explosions } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, frustum, merge, paint, panelOn, type V3 } from './modelKit';
-import type { DamageKind, Hostile, HouseTarget, PlayerTarget } from './types';
+import type { DamageKind, EnemyScale, Hostile, HouseTarget, PlayerTarget } from './types';
 
 /**
  * Surface-to-air launchers on six-wheeled trucks that shoot and scoot. A
@@ -277,8 +277,14 @@ export class SamSite implements Hostile {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   readonly radius = 4.5;
-  readonly maxHp = 220;
-  hp = 220;
+  readonly maxHp: number;
+  hp: number;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly missileSpeedScale: number;
+  private readonly missileTurnScale: number;
+  private readonly houseDmgScale: number;
+  private readonly flareResist: number;
   alive = true;
   threatened = 0;
   readonly mesh = new THREE.Group();
@@ -331,7 +337,16 @@ export class SamSite implements Hostile {
   constructor(
     at: THREE.Vector3,
     private readonly home: THREE.Vector2,
+    scale?: EnemyScale,
   ) {
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.missileSpeedScale = scale?.missileSpeed ?? 1;
+    this.missileTurnScale = scale?.missileTurn ?? 1;
+    this.houseDmgScale = scale?.houseDamage ?? 1;
+    this.flareResist = scale?.flareResist ?? 0;
+    this.maxHp = this.hp = Math.round(220 * (scale?.hp ?? 1));
+    this.reload = (4 + Math.random() * 4) / this.fireRateScale;
     const g = samGeometry();
     const chassisLod = new THREE.LOD();
     const chassisHi = new THREE.Group();
@@ -500,13 +515,13 @@ export class SamSite implements Hostile {
     if (ready && this.track > 2.2 && this.reload <= 0 && this.salvo === 0) {
       this.salvo = 2;
       this.salvoT = 0;
-      this.reload = 13 + Math.random() * 8;
+      this.reload = (13 + Math.random() * 8) / this.fireRateScale;
       this.salvoAtHouse = false;
     } else if (ready && this.onHouse > 3 && this.reload <= 0 && this.salvo === 0) {
       // The house gets one round at a time, and less often
       this.salvo = 1;
       this.salvoT = 0;
-      this.reload = 20 + Math.random() * 6;
+      this.reload = (20 + Math.random() * 6) / this.fireRateScale;
       this.salvoAtHouse = true;
     }
     if (this.salvo > 0 && ready) {
@@ -517,10 +532,21 @@ export class SamSite implements Hostile {
         const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(this.pod.getWorldQuaternion(new THREE.Quaternion()));
         const from = this.pod.localToWorld(new THREE.Vector3(0, TUBES_Y, TUBES_FRONT + 0.3));
         if (this.salvoAtHouse && house && this.mark) {
-          missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(60), target: null, aimPoint: this.mark, onImpact: (at) => house.struck(at), coast: 0.6 });
+          const houseDmg = 0.05 * this.houseDmgScale;
+          missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(60), target: null, aimPoint: this.mark, onImpact: (at) => house.struck(at, houseDmg), coast: 0.6 });
           if (this.salvo === 0) this.mark = null;
         } else {
-          missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(60), target: player, coast: 0.15 });
+          missiles.launch({
+            team: 'enemy',
+            from,
+            vel: fwd.clone().multiplyScalar(60),
+            target: player,
+            coast: 0.15,
+            damage: Math.round(26 * this.dmgScale),
+            speed: 330 * this.missileSpeedScale,
+            turn: 22 * this.missileTurnScale,
+            flareResist: this.flareResist,
+          });
         }
         explosions.muzzle(from, fwd, 1.6);
         // Backblast: the motor's exhaust out the back of the tube kicks the dust up behind the truck
