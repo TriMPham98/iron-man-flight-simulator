@@ -6,7 +6,7 @@ import type { Round } from './drones';
 import type { Explosions } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, frustum, glowMaterial, loft, merge, paint, panelOn, type V3 } from './modelKit';
-import type { DamageKind, Hostile, HouseTarget, PlayerTarget } from './types';
+import type { DamageKind, EnemyScale, Hostile, HouseTarget, PlayerTarget } from './types';
 
 /**
  * The dreadnought: a 120 m armed flying wing that comes in off the sea, takes
@@ -105,10 +105,11 @@ export class BossPart implements Hostile {
     readonly local: THREE.Vector3,
     /** What gets scorched when it's shot away. */
     readonly visual: THREE.Object3D | null,
+    hpScale = 1,
   ) {
     const s = STATS[role];
     this.radius = s.radius;
-    this.maxHp = this.hp = s.hp;
+    this.maxHp = this.hp = Math.round(s.hp * hpScale);
   }
 
   get whole(): Dreadnought {
@@ -130,6 +131,8 @@ export class BossPart implements Hostile {
     if (this.role === 'core' && this.owner.shielded) {
       amount *= kind === 'unibeam' ? 0.2 : 0.06;
       this.owner.shieldFlash = 1;
+    } else if (this.role === 'core' && kind !== 'unibeam' && kind !== 'ram') {
+      amount *= this.owner.bossResist;
     }
     this.hp -= amount;
     if (this.hp <= 0) {
@@ -455,11 +458,32 @@ export class Dreadnought {
   private readonly _q = new THREE.Quaternion();
   private readonly _q2 = new THREE.Quaternion();
 
+  readonly bossResist: number;
+  private readonly hpScale: number;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly spreadScale: number;
+  private readonly missileSpeedScale: number;
+  private readonly missileTurnScale: number;
+  private readonly houseDmgScale: number;
+  private readonly flareResist: number;
+
   constructor(
     private readonly home: THREE.Vector2,
     /** Puts one of its drones in the air at a point, flying a heading. */
     private readonly launchDrone: (at: THREE.Vector3, heading: THREE.Vector3) => { alive: boolean },
+    scale?: EnemyScale,
   ) {
+    this.hpScale = scale?.hp ?? 1;
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.spreadScale = scale?.spread ?? 1;
+    this.missileSpeedScale = scale?.missileSpeed ?? 1;
+    this.missileTurnScale = scale?.missileTurn ?? 1;
+    this.houseDmgScale = scale?.houseDamage ?? 1;
+    this.flareResist = scale?.flareResist ?? 0;
+    this.bossResist = scale?.bossResist ?? 1;
+    this.cannonT = 3 / this.fireRateScale;
     this.build();
     this.core = this.parts.find((p) => p.role === 'core')!;
     this.cannon = this.parts.find((p) => p.role === 'cannon')!;
@@ -515,7 +539,7 @@ export class Dreadnought {
     const add = (role: Role, at: V3, visual: THREE.Object3D, aim?: V3): BossPart => {
       visual.position.set(at[0], at[1], at[2]);
       this.mesh.add(visual);
-      const part = new BossPart(this, role, new THREE.Vector3(...(aim ?? at)), visual);
+      const part = new BossPart(this, role, new THREE.Vector3(...(aim ?? at)), visual, this.hpScale);
       this.parts.push(part);
       return part;
     };
@@ -538,7 +562,7 @@ export class Dreadnought {
     AT.batteries.forEach((at, i) => {
       const m = new THREE.Mesh(g.battery, mats.paint);
       m.rotation.z = at[0] < 0 ? 0.3 : -0.3;
-      this.batteries.push({ part: add('battery', at, m, [at[0], at[1] + 1.4, at[2]]), reload: 9 + i * 5, salvo: 0, salvoT: 0 });
+      this.batteries.push({ part: add('battery', at, m, [at[0], at[1] + 1.4, at[2]]), reload: (9 + i * 5) / this.fireRateScale, salvo: 0, salvoT: 0 });
     });
     for (const [x, y, z, up] of AT.emitters) {
       const m = new THREE.Group();
@@ -687,11 +711,12 @@ export class Dreadnought {
     tu.head.updateMatrixWorld();
     const muzzle = this._v.set(0, 1.7, 6.2).applyMatrix4(tu.head.matrixWorld);
     const dir = this._w.set(0, 0, 1).transformDirection(tu.head.matrixWorld);
-    tu.roundAcc += dt * TURRET_RATE;
+    tu.roundAcc += dt * TURRET_RATE * this.fireRateScale;
+    const spread = 0.02 * this.spreadScale;
     while (tu.roundAcc >= 1) {
       tu.roundAcc--;
-      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * 0.02, dir.y + (Math.random() - 0.5) * 0.02, dir.z + (Math.random() - 0.5) * 0.02).normalize();
-      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(TURRET_ROUND).add(this.vel), life: 2, dmg: TURRET_DAMAGE });
+      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * spread, dir.y + (Math.random() - 0.5) * spread, dir.z + (Math.random() - 0.5) * spread).normalize();
+      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(TURRET_ROUND).add(this.vel), life: 2, dmg: TURRET_DAMAGE * this.dmgScale });
       particles.emit('flash', muzzle, this.vel, { scale: 0.16 });
     }
   }
@@ -701,7 +726,7 @@ export class Dreadnought {
     if (b.salvo === 0 && b.reload <= 0 && player.alive && player.pos.distanceTo(b.part.pos) < BATTERY_RANGE) {
       b.salvo = BATTERY_SALVO;
       b.salvoT = 0;
-      b.reload = 15 + Math.random() * 6;
+      b.reload = (15 + Math.random() * 6) / this.fireRateScale;
     }
     if (b.salvo <= 0) return;
     b.salvoT -= dt;
@@ -710,7 +735,17 @@ export class Dreadnought {
     b.salvoT = BATTERY_GAP;
     const up = this._w.set(Math.sign(b.part.local.x) * 0.3, 1, 0).normalize().transformDirection(this.mesh.matrixWorld);
     const from = this._v.copy(b.part.pos).addScaledVector(up, 2);
-    missiles.launch({ team: 'enemy', from, vel: up.clone().multiplyScalar(45).add(this.vel), target: player, coast: 0.6 });
+    missiles.launch({
+      team: 'enemy',
+      from,
+      vel: up.clone().multiplyScalar(45).add(this.vel),
+      target: player,
+      coast: 0.6,
+      damage: Math.round(26 * this.dmgScale),
+      speed: 330 * this.missileSpeedScale,
+      turn: 22 * this.missileTurnScale,
+      flareResist: this.flareResist,
+    });
     explosions.muzzle(from, up, 2);
     events.emit('enemyMissile', { at: from, value: 1 });
   }
@@ -723,11 +758,12 @@ export class Dreadnought {
     }
     this.cannonT -= dt;
     if (this.cannonT > 0) return;
-    this.cannonT = CANNON_RELOAD;
+    this.cannonT = CANNON_RELOAD / this.fireRateScale;
     const mark = house.marks[Math.floor(Math.random() * house.marks.length)];
     const fwd = this._w.set(0, -0.05, 1).normalize().transformDirection(this.mesh.matrixWorld);
     const from = this._v.set(AT.cannon[0], AT.cannon[1] - 1.9, AT.cannon[2] + 20).applyMatrix4(this.mesh.matrixWorld);
-    missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(90).add(this.vel), target: null, aimPoint: mark, onImpact: (p) => house.struck(p, CANNON_DAMAGE), coast: 0.3, caliber: 0.3, length: 3.2 });
+    const cannonDmg = CANNON_DAMAGE * this.houseDmgScale;
+    missiles.launch({ team: 'enemy', from, vel: fwd.clone().multiplyScalar(90).add(this.vel), target: null, aimPoint: mark, onImpact: (p) => house.struck(p, cannonDmg), coast: 0.3, caliber: 0.3, length: 3.2 });
     explosions.muzzle(from, fwd, 3.5);
     events.emit('enemyMissile', { at: from, value: 1 });
   }

@@ -37,6 +37,9 @@ export const ENEMY_ICING_ALT: Record<DroneType, number> = {
   bomber: 8200,
   jammer: 8200,
   interceptor: 8800,
+  aceInterceptor: 9200,
+  heavyBomber: 8400,
+  armoredJammer: 8400,
 };
 
 /** Damage multiplier taken by a frozen aircraft (and max partial icing bonus). */
@@ -138,7 +141,7 @@ export const MACH_SHATTER_MAX = 2;
 
 /** Light aircraft eligible for kinetic ram takedowns and Mach 1 shockwave knockback. */
 export function isLightAircraft(kind: HostileKind | DroneType): boolean {
-  return kind === 'drone' || kind === 'interceptor' || kind === 'jammer';
+  return kind === 'drone' || kind === 'interceptor' || kind === 'jammer' || kind === 'aceInterceptor' || kind === 'armoredJammer';
 }
 
 export interface SonicShockResult {

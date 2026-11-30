@@ -31,6 +31,9 @@ const DRONE_CLS: Record<DroneType, number> = {
   interceptor: NetBodyClass.INTERCEPTOR,
   bomber: NetBodyClass.BOMBER,
   jammer: NetBodyClass.JAMMER,
+  aceInterceptor: NetBodyClass.INTERCEPTOR,
+  heavyBomber: NetBodyClass.BOMBER,
+  armoredJammer: NetBodyClass.JAMMER,
 };
 const CLS_DRONE: Record<number, DroneType> = {
   [NetBodyClass.DRONE]: 'drone',

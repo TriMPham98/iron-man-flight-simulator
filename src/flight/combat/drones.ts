@@ -5,7 +5,7 @@ import type { EventBus } from '../sim/events';
 import type { Explosions, SurfaceQuery } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, glowMaterial, loft, merge, paint, type V3 } from './modelKit';
-import type { DamageKind, Hostile, HostileKind, HouseTarget, PlayerTarget } from './types';
+import type { DamageKind, EnemyScale, Hostile, HostileKind, HouseTarget, PlayerTarget } from './types';
 
 /**
  * Hostile drones: tailless jet UCAVs, gunmetal with a red sensor eye.
@@ -281,7 +281,17 @@ const INGRESS_DASH = 1.5;
 
 type Mode = 'patrol' | 'attack' | 'extend' | 'break' | 'dying';
 
-export type DroneType = 'drone' | 'interceptor' | 'jammer' | 'bomber';
+export type DroneType = 'drone' | 'interceptor' | 'jammer' | 'bomber' | 'aceInterceptor' | 'heavyBomber' | 'armoredJammer';
+
+const KIND_MAP: Record<DroneType, HostileKind> = {
+  drone: 'drone',
+  interceptor: 'interceptor',
+  jammer: 'jammer',
+  bomber: 'bomber',
+  aceInterceptor: 'interceptor',
+  heavyBomber: 'bomber',
+  armoredJammer: 'jammer',
+};
 
 interface DroneSpec {
   label?: string;
@@ -310,6 +320,9 @@ export const DRONE_TYPES: Record<DroneType, DroneSpec> = {
   interceptor: { label: 'INT', hp: 80, scale: [0.8, 0.85, 1.35], radius: 2.6, tint: 0x4a4e5c, flame: 0x9fd0ff, flameSize: 2.6, cruise: [280, 40], g: 11, dash: 1.15, guns: 'nose', seekers: [5, 6, 9, 6], role: 'fighter' },
   jammer: { label: 'JAM', hp: 130, scale: [1.3, 1.3, 1.3], radius: 3.4, tint: 0xd8c9a0, flame: 0xffc080, flameSize: 1.8, cruise: [150, 20], g: 6, dash: 1, guns: null, seekers: null, role: 'jammer' },
   bomber: { label: 'BMR', hp: 420, scale: [3.2, 3.2, 3.2], radius: 7.5, tint: 0x8f9a86, flame: 0xffb070, flameSize: 5, cruise: [120, 15], g: 3, dash: 1.2, guns: 'turret', seekers: null, role: 'bomber' },
+  aceInterceptor: { label: 'ACE INT', hp: 150, scale: [0.88, 0.9, 1.45], radius: 2.7, tint: 0x261d24, flame: 0xff4878, flameSize: 3.1, cruise: [370, 40], g: 14, dash: 1.18, guns: 'nose', seekers: [3.5, 4, 6.5, 4.5], role: 'fighter' },
+  heavyBomber: { label: 'HVY BMR', hp: 680, scale: [3.6, 3.6, 3.6], radius: 8.2, tint: 0x4b423c, flame: 0xff7040, flameSize: 5.8, cruise: [135, 15], g: 3.2, dash: 1.25, guns: 'turret', seekers: null, role: 'bomber' },
+  armoredJammer: { label: 'ECM JAM', hp: 260, scale: [1.45, 1.45, 1.45], radius: 3.8, tint: 0x6e5a3b, flame: 0xff9840, flameSize: 2.2, cruise: [175, 20], g: 7.5, dash: 1.15, guns: 'turret', seekers: null, role: 'jammer' },
 };
 
 /** A jammer stands off this far from the suit (m), and runs when it comes inside {@link JAM_FLEE}. */
@@ -317,9 +330,14 @@ const JAM_STANDOFF = 2400;
 const JAM_FLEE = 1100;
 /** …and blinds the seekers out to here (m). */
 export const JAM_RANGE = 4500;
+export const ARMORED_JAM_FLOOR = 0.35;
 /** A bomber's run: height over the house (m), how far out it lets go (m), bombs in a stick, the gap between them (s), and the share of the house each takes. */
 const BOMB_HEIGHT = 520;
 export const BOMB_RELEASE = 1300;
+export const HEAVY_BOMB_RELEASE = 2400;
+export const HEAVY_BOMB_DAMAGE = 0.09;
+export const HEAVY_BOMBER_CIWS_ARMOR = 0.5;
+export const ACE_FLARE_COOLDOWN = 9.0;
 /** Distance from house where a bomber opens its belly bomb-bay doors (exposing its payload weak-point). */
 export const BOMB_BAY_OPEN_DIST = 1950;
 /** Critical damage multiplier when striking a bomber with its bomb bay open. */
@@ -378,6 +396,7 @@ export class Drone implements Hostile {
   readonly kind: HostileKind;
   readonly label?: string;
   readonly noLock?: boolean;
+  readonly ecmPierce: boolean;
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   readonly radius: number;
@@ -385,7 +404,16 @@ export class Drone implements Hostile {
   hp: number;
   alive = true;
   private readonly spec: DroneSpec;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly spreadScale: number;
+  private readonly missileSpeedScale: number;
+  private readonly missileTurnScale: number;
+  private readonly houseDmgScale: number;
+  private readonly flareResist: number;
   threatened = 0;
+  flareCd = 0;
+  private readonly flares: Array<{ pos: THREE.Vector3; v: THREE.Vector3; heat: number; age: number; life: number; eaten?: boolean }> = [];
   readonly mesh = new THREE.Group();
   mode: Mode = 'patrol';
   /** Scripted drones hold their course and don't shoot back. */
@@ -425,15 +453,23 @@ export class Drone implements Hostile {
   payloadDetonated = false;
   private bayMesh: THREE.Mesh | null = null;
 
-  constructor(at: THREE.Vector3, heading: THREE.Vector3, readonly type: DroneType = 'drone') {
+  constructor(at: THREE.Vector3, heading: THREE.Vector3, readonly type: DroneType = 'drone', scale?: EnemyScale) {
     const sp = (this.spec = DRONE_TYPES[type]);
-    this.kind = type;
+    this.kind = KIND_MAP[type];
     this.label = sp.label;
     if (sp.role === 'jammer') this.noLock = true;
+    this.ecmPierce = type === 'armoredJammer';
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.spreadScale = scale?.spread ?? 1;
+    this.missileSpeedScale = scale?.missileSpeed ?? 1;
+    this.missileTurnScale = scale?.missileTurn ?? 1;
+    this.houseDmgScale = scale?.houseDamage ?? 1;
+    this.flareResist = scale?.flareResist ?? 0;
     this.radius = sp.radius;
-    this.maxHp = this.hp = sp.hp;
+    this.maxHp = this.hp = Math.round(sp.hp * (scale?.hp ?? 1));
     this.cruise = sp.cruise[0] + Math.random() * sp.cruise[1];
-    this.missileT = sp.seekers ? sp.seekers[0] + Math.random() * sp.seekers[1] : Infinity;
+    this.missileT = sp.seekers ? (sp.seekers[0] + Math.random() * sp.seekers[1]) / this.fireRateScale : Infinity;
     const g = droneGeometry();
     const bMat = bodyMaterial(type);
     // (the airframe in its own group, so the build's scale leaves the exhaust sprite alone)
@@ -486,10 +522,10 @@ export class Drone implements Hostile {
 
   damage(amount: number, at: THREE.Vector3, kind: DamageKind): boolean {
     if (!this.alive) return false;
-    const vuln = (this.frozen ? 1.8 : 1 + this.icing * 0.5) * (this.bayOpen ? BOMB_BAY_CRIT_MULT : 1);
+    const armor = this.type === 'heavyBomber' && !this.bayOpen && kind === 'bullet' ? HEAVY_BOMBER_CIWS_ARMOR : 1;
+    const vuln = (this.frozen ? 1.8 : 1 + this.icing * 0.5) * (this.bayOpen ? BOMB_BAY_CRIT_MULT : 1) * armor;
     this.hp -= amount * vuln;
     void at;
-    void kind;
     if (this.hp <= 0) {
       this.alive = false;
       this.frozen = false;
@@ -525,6 +561,9 @@ export class Drone implements Hostile {
     const spec = this.spec;
     const big = spec.scale[2];
     this.modeT += dt;
+    this.flareCd = Math.max(0, this.flareCd - dt);
+    this.updateFlares(dt, particles);
+    const hadThreat = this.threatened;
     this.threatened = Math.max(0, this.threatened - dt);
     if (this.destabilized > 0) this.destabilized = Math.max(0, this.destabilized - dt);
     const speed = this.vel.length();
@@ -562,6 +601,10 @@ export class Drone implements Hostile {
       this.orient(this.vel.lengthSq() > 1 ? _s1.copy(this.vel).normalize() : dir, this.roll);
       this.exhaust.material.opacity = 0;
       return;
+    }
+
+    if (this.type === 'aceInterceptor' && !this.passive && hadThreat > 0.25 && this.flareCd <= 0) {
+      this.popAceFlare(dir, missiles, particles, events);
     }
 
     // ── Brain ──────────────────────────────────────────────────────────
@@ -602,7 +645,7 @@ export class Drone implements Hostile {
         // Run out past the suit, then come round
         want.copy(dir).addScaledVector(_s0.copy(toP).normalize(), -0.4).setY(dir.y * 0.5 + 0.15).normalize();
         // (an interceptor is already a long way out by then: it comes straight round)
-        if (this.modeT > (this.type === 'interceptor' ? 1.5 : 3.5 + Math.random() * 2)) this.setMode('attack');
+        if (this.modeT > (this.type === 'interceptor' || this.type === 'aceInterceptor' ? 1.5 : 3.5 + Math.random() * 2)) this.setMode('attack');
         break;
       case 'break': {
         // Hard jinking turn across the threat
@@ -667,11 +710,12 @@ export class Drone implements Hostile {
 
     // ── Guns: short bursts when the suit is in the cone and in range ──
     this.gunT -= dt;
-    const inSights = spec.guns === 'turret' ? dist < 800 : spec.guns === 'nose' && this.mode === 'attack' && dist < 950 && facing > 0.985;
+    const turretRange = spec.role === 'jammer' ? 600 : 800;
+    const inSights = spec.guns === 'turret' ? dist < turretRange : spec.guns === 'nose' && this.mode === 'attack' && dist < 950 && facing > 0.985;
     if (inSights && !this.passive && this.destabilized <= 0 && player.alive) {
       if (this.gunT <= 0 && this.burst <= 0) {
         this.burst = 4 + Math.floor(Math.random() * 3);
-        this.gunT = 0.9 + Math.random() * 0.8;
+        this.gunT = (0.9 + Math.random() * 0.8) / this.fireRateScale;
         events.emit('enemyFire', { at: this.pos, value: this.burst });
       }
     }
@@ -685,11 +729,11 @@ export class Drone implements Hostile {
         const tgo = dist / 900;
         const aim = new THREE.Vector3().copy(player.pos).addScaledVector(player.vel, tgo).sub(muzzle).normalize();
         // Spread: they're drones, not snipers
-        const spread = spec.guns === 'turret' ? 0.05 : 0.035;
+        const spread = (spec.guns === 'turret' ? 0.05 : 0.035) * this.spreadScale;
         aim.x += (Math.random() - 0.5) * spread;
         aim.y += (Math.random() - 0.5) * spread;
         aim.z += (Math.random() - 0.5) * spread;
-        rounds.push({ p: muzzle, v: aim.normalize().multiplyScalar(900).add(this.vel), life: 1.6 });
+        rounds.push({ p: muzzle, v: aim.normalize().multiplyScalar(900).add(this.vel), life: 1.6, dmg: 4 * this.dmgScale });
         particles.emit('flash', muzzle, undefined, { scale: 0.09 });
       }
     }
@@ -701,13 +745,48 @@ export class Drone implements Hostile {
       if (this.lockT > 1.6 && this.missileT <= 0) {
         const from = this.pos.clone().addScaledVector(dir, -0.5);
         from.y -= 0.5;
-        missiles.launch({ team: 'enemy', from, vel: this.vel, target: player });
+        const seekerSpeed = (this.type === 'aceInterceptor' ? 390 : 330) * this.missileSpeedScale;
+        const seekerFlareResist = this.type === 'aceInterceptor' ? Math.max(0.25, this.flareResist) : this.flareResist;
+        missiles.launch({
+          team: 'enemy',
+          from,
+          vel: this.vel,
+          target: player,
+          damage: Math.round(26 * this.dmgScale),
+          speed: seekerSpeed,
+          turn: 22 * this.missileTurnScale,
+          flareResist: seekerFlareResist,
+        });
         events.emit('enemyMissile', { at: this.pos });
-        this.missileT = spec.seekers[2] + Math.random() * spec.seekers[3];
+        this.missileT = (spec.seekers[2] + Math.random() * spec.seekers[3]) / this.fireRateScale;
         this.lockT = 0;
       }
     } else {
       this.lockT = Math.max(0, this.lockT - dt);
+    }
+  }
+
+  private popAceFlare(dir: THREE.Vector3, missiles: Missiles, particles: Particles, events: EventBus): void {
+    this.flareCd = ACE_FLARE_COOLDOWN;
+    const eject = new THREE.Vector3(-dir.z * this.orbit, 0.35, dir.x * this.orbit).addScaledVector(dir, -0.6).normalize();
+    const at = this.pos.clone().addScaledVector(eject, 4);
+    const v = this.vel.clone().addScaledVector(eject, 40);
+    const decoy = { pos: at, v, heat: 1, age: 0, life: 2.6 };
+    this.flares.push(decoy);
+    missiles.offerHostileDecoy(decoy, this.pos, this, 0.55);
+    particles.burst('spark', at, 8, 12, eject, 0.7, { scale: 0.8, life: 0.5 });
+    events.emit('flarePop', { at: this.pos });
+  }
+
+  private updateFlares(dt: number, particles: Particles): void {
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const f = this.flares[i];
+      f.age += dt;
+      f.v.y -= 9.81 * dt;
+      f.pos.addScaledVector(f.v, dt);
+      f.heat = Math.max(0, 1 - f.age / f.life);
+      if (Math.random() < dt * 15) particles.emit('trail', f.pos, undefined, { scale: 0.5, life: 0.6 });
+      if (f.age >= f.life || f.eaten) this.flares.splice(i, 1);
     }
   }
 
@@ -776,7 +855,9 @@ export class Drone implements Hostile {
     const lined = dir.x * to.x + dir.z * to.z > 0.96 * Math.hypot(dir.x, dir.z);
     to.setY(climb).normalize();
     // Open the belly weapons bay on final approach, exposing the payload weak-point
-    this.bayOpen = (flat < BOMB_BAY_OPEN_DIST && lined) || this.stick > 0;
+    const releaseDist = this.type === 'heavyBomber' ? HEAVY_BOMB_RELEASE : BOMB_RELEASE;
+    const bayOpenDist = this.type === 'heavyBomber' ? HEAVY_BOMB_RELEASE + 650 : BOMB_BAY_OPEN_DIST;
+    this.bayOpen = (flat < bayOpenDist && lined) || this.stick > 0;
     if (this.bayMesh) {
       this.bayMesh.visible = this.bayOpen;
       if (this.bayOpen) {
@@ -784,7 +865,7 @@ export class Drone implements Hostile {
         this.bayMesh.scale.set(1, pulse, 1);
       }
     }
-    if (this.stick === 0 && flat < BOMB_RELEASE && lined) {
+    if (this.stick === 0 && flat < releaseDist && lined) {
       this.stick = BOMB_STICK;
       this.stickT = 0;
     }
@@ -795,7 +876,8 @@ export class Drone implements Hostile {
         this.stick--;
         const at = house.marks[Math.floor(Math.random() * house.marks.length)];
         const from = this.pos.clone().setY(this.pos.y - 0.8 * this.spec.scale[1]);
-        missiles.launch({ team: 'enemy', from, vel: this.vel, target: null, aimPoint: at, onImpact: (p) => house.struck(p, BOMB_DAMAGE), coast: 0.5, caliber: 0.2, length: 2.6 });
+        const bombDmg = (this.type === 'heavyBomber' ? HEAVY_BOMB_DAMAGE : BOMB_DAMAGE) * this.houseDmgScale;
+        missiles.launch({ team: 'enemy', from, vel: this.vel, target: null, aimPoint: at, onImpact: (p) => house.struck(p, bombDmg), coast: 0.5, caliber: 0.2, length: 2.6 });
         explosions.muzzle(from, dir, 1.2);
         events.emit('enemyMissile', { at: from });
         if (this.stick === 0) this.setMode('extend');

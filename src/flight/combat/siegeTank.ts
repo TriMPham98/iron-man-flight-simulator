@@ -6,7 +6,7 @@ import type { Round } from './drones';
 import type { Explosions } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, chamfer, cyl, frustum, glowMaterial, loft, merge, paint, slats, type Paint, type V3 } from './modelKit';
-import type { DamageKind, Hostile, HouseTarget, PlayerTarget } from './types';
+import type { DamageKind, EnemyScale, Hostile, HouseTarget, PlayerTarget } from './types';
 
 /**
  * The siege tank: a 31 m tracked hull (36 m with the gun forward) that comes
@@ -147,10 +147,11 @@ export class TankPart implements Hostile {
     readonly visual: THREE.Object3D | null,
     /** The ends of a long one's spine, in the anchor's frame. */
     readonly spanLocal?: readonly [THREE.Vector3, THREE.Vector3],
+    hpScale = 1,
   ) {
     const s = STATS[role];
     this.radius = s.radius;
-    this.maxHp = this.hp = s.hp;
+    this.maxHp = this.hp = Math.round(s.hp * hpScale);
     if (spanLocal) this.span = [new THREE.Vector3(), new THREE.Vector3()];
   }
 
@@ -437,10 +438,23 @@ export class SiegeTank {
   private readonly _m = new THREE.Matrix4();
   private readonly _o = new THREE.Object3D();
 
+  private readonly hpScale: number;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly spreadScale: number;
+  private readonly houseDmgScale: number;
+
   constructor(
     private readonly field: Heightfield,
     private readonly home: THREE.Vector2,
+    scale?: EnemyScale,
   ) {
+    this.hpScale = scale?.hp ?? 1;
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.spreadScale = scale?.spread ?? 1;
+    this.houseDmgScale = scale?.houseDamage ?? 1;
+    this.reload = 2 / this.fireRateScale;
     const g = geometry();
     this.heatMat.emissiveIntensity = 0.6;
     // Hull, with the wheels turning under the skirts
@@ -477,7 +491,7 @@ export class SiegeTank {
     this.mesh.add(this.body);
 
     const add = (role: Role, anchor: THREE.Object3D, at: V3, visual: THREE.Object3D | null, span?: [V3, V3]): TankPart => {
-      const p = new TankPart(this, role, anchor, new THREE.Vector3(...at), visual, span && [new THREE.Vector3(...span[0]), new THREE.Vector3(...span[1])]);
+      const p = new TankPart(this, role, anchor, new THREE.Vector3(...at), visual, span && [new THREE.Vector3(...span[0]), new THREE.Vector3(...span[1])], this.hpScale);
       this.parts.push(p);
       return p;
     };
@@ -867,13 +881,14 @@ export class SiegeTank {
     if (this.mode === 'halt' && this.sighted) this.shellT = 4;
     const ready = this.gun.alive && this.mode === 'halt' && this.sighted && this.speed < 1.5 && this.stunT <= 0 && Math.abs(err) < 0.02 && this.reload <= 0;
     if (!ready || !this.mark) return;
-    this.reload = GUN_RELOAD + Math.random();
+    this.reload = (GUN_RELOAD + Math.random()) / this.fireRateScale;
     this.standRounds++;
     this.say(events, 'gun', 'It has the house in its sights, sir. The main gun — knock it out, or get on top of it.');
     this.barrel.updateMatrixWorld(true);
     const from = this._v.set(0, 0, MUZZLE_Z + 0.4).applyMatrix4(this.barrel.matrixWorld);
     const dir = this._w.set(0, 0, 1).transformDirection(this.barrel.matrixWorld);
-    missiles.launch({ team: 'enemy', from, vel: dir.clone().multiplyScalar(140), target: null, aimPoint: this.mark, onImpact: (p) => house.struck(p, GUN_DAMAGE), coast: 0.25, caliber: 0.34, length: 1.8 });
+    const gunDmg = GUN_DAMAGE * this.houseDmgScale;
+    missiles.launch({ team: 'enemy', from, vel: dir.clone().multiplyScalar(140), target: null, aimPoint: this.mark, onImpact: (p) => house.struck(p, gunDmg), coast: 0.25, caliber: 0.34, length: 1.8 });
     explosions.muzzle(from, dir, 6);
     particles.emit('flash', from, undefined, { scale: 3 });
     // The blast flattens the dust round it, and the hull rocks back on its springs
@@ -917,11 +932,12 @@ export class SiegeTank {
     m.head.updateMatrixWorld();
     const muzzle = this._v.set(0, 0.05, 3.0).applyMatrix4(m.head.matrixWorld);
     const dir = this._w.set(0, 0, 1).transformDirection(m.head.matrixWorld);
-    m.roundAcc += dt * AA_RATE;
+    m.roundAcc += dt * AA_RATE * this.fireRateScale;
+    const spread = 0.015 * this.spreadScale;
     while (m.roundAcc >= 1) {
       m.roundAcc--;
-      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * 0.015, dir.y + (Math.random() - 0.5) * 0.015, dir.z + (Math.random() - 0.5) * 0.015).normalize();
-      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(AA_ROUND), life: 2, dmg: AA_DAMAGE });
+      const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * spread, dir.y + (Math.random() - 0.5) * spread, dir.z + (Math.random() - 0.5) * spread).normalize();
+      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(AA_ROUND), life: 2, dmg: AA_DAMAGE * this.dmgScale });
       particles.emit('flash', muzzle, undefined, { scale: 0.18 });
     }
   }
@@ -935,7 +951,7 @@ export class SiegeTank {
       if (m.team !== 'player' || m.age < 0.2 || m.pos.distanceToSquared(this.pos) > APS_RANGE * APS_RANGE) continue;
       // (closing: not one going away from it)
       if (this._v.copy(this.pos).sub(m.pos).dot(m.vel) <= 0) continue;
-      this.apsT = APS_RELOAD;
+      this.apsT = APS_RELOAD / this.fireRateScale;
       particles.emit('flash', this.aps.pos, undefined, { scale: 0.8 });
       if (Math.random() < APS_CHANCE) {
         particles.burst('spark', m.pos, 10, 18, undefined, 1, { scale: 1 });

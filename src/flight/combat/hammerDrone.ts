@@ -6,7 +6,7 @@ import { GRAVITY, SPEED_OF_SOUND } from '../world/config';
 import type { Explosions, SurfaceQuery } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, frustum, glowMaterial, loft, merge, paint, type V3 } from './modelKit';
-import type { DamageKind, Decoy, Hostile, PlayerTarget } from './types';
+import type { DamageKind, Decoy, EnemyScale, Hostile, PlayerTarget } from './types';
 
 /**
  * Supersonic Hammer Drone boss ("HAMMER DRONE"): an unmanned Hammer Industries
@@ -327,10 +327,16 @@ export class HammerDrone implements Hostile {
   readonly pos = new THREE.Vector3();
   readonly vel = new THREE.Vector3();
   readonly radius = HAMMER_RADIUS;
-  readonly maxHp = HAMMER_MAX_HP;
-  hp = HAMMER_MAX_HP;
+  readonly maxHp: number;
+  hp: number;
   alive = true;
   threatened = 0;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly missileSpeedScale: number;
+  private readonly missileTurnScale: number;
+  private readonly flareResist: number;
+  private readonly bossResist: number;
 
   /** Public combat/state flags for cross-system hooks (Reactor Overcharge, Missions, HUD). */
   chargingBeam = false;
@@ -428,7 +434,14 @@ export class HammerDrone implements Hostile {
   private readonly _m = new THREE.Matrix4();
   private readonly _q2 = new THREE.Quaternion();
 
-  constructor(at: THREE.Vector3, heading: THREE.Vector3) {
+  constructor(at: THREE.Vector3, heading: THREE.Vector3, scale?: EnemyScale) {
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.missileSpeedScale = scale?.missileSpeed ?? 1;
+    this.missileTurnScale = scale?.missileTurn ?? 1;
+    this.flareResist = scale?.flareResist ?? 0;
+    this.bossResist = scale?.bossResist ?? 1;
+    this.maxHp = this.hp = Math.round(HAMMER_MAX_HP * (scale?.hp ?? 1));
     this.mesh.name = 'hammer-drone';
     const g = hammerGeometry();
     this.bodyMat = new THREE.MeshStandardMaterial({
@@ -519,8 +532,8 @@ export class HammerDrone implements Hostile {
   damage(amount: number, at: THREE.Vector3, kind: DamageKind): boolean {
     if (!this.alive) return false;
     void at;
-    void kind;
-    const mult = this.iced ? HAMMER_ICED_DAMAGE_MULT : 1;
+    const resist = !this.iced && kind !== 'unibeam' && kind !== 'ram' ? this.bossResist : 1;
+    const mult = (this.iced ? HAMMER_ICED_DAMAGE_MULT : 1) * resist;
     this.hp -= amount * mult;
     this.recentHitT = 0;
     if (this.hp <= 0) {
@@ -1101,7 +1114,7 @@ export class HammerDrone implements Hostile {
         this.beamHitT -= dt;
         if (this.beamHitT <= 0) {
           this.beamHitT = 0.14;
-          player.hit(BEAM_DPS * 0.14, closest, 'beam');
+          player.hit(BEAM_DPS * this.dmgScale * 0.14, closest, 'beam');
           particles.burst('spark', closest, 8, 16, this._v.copy(this.beamDir).negate(), 1.1);
         }
       }
@@ -1186,7 +1199,8 @@ export class HammerDrone implements Hostile {
   /** Eject countermeasure flares to decoy incoming player seekers. */
   popFlares(missiles: Missiles, particles: Particles, events: EventBus, fxParent: THREE.Object3D = this.mesh.parent ?? this.mesh): number {
     // Under repeated missile spam (missileAdapt >= 1.4), Hammer tightens flare cadence down to 4.5 s
-    this.flareCooldown = this.missileAdapt >= 1.4 ? Math.max(4.5, HAMMER_FLARE_COOLDOWN - (this.missileAdapt - 1) * 1.4) : HAMMER_FLARE_COOLDOWN;
+    const baseCd = this.missileAdapt >= 1.4 ? Math.max(4.5, HAMMER_FLARE_COOLDOWN - (this.missileAdapt - 1) * 1.4) : HAMMER_FLARE_COOLDOWN;
+    this.flareCooldown = baseCd / Math.min(1.4, this.fireRateScale);
     const speed = this.vel.length();
     const back = speed > 2 ? this._a.copy(this.vel).divideScalar(-speed) : new THREE.Vector3(0, 0, -1);
     const right = this._b.crossVectors(UP, back);
@@ -1275,6 +1289,10 @@ export class HammerDrone implements Hostile {
         coast: 0.28,
         caliber: 0.06,
         length: 0.9,
+        damage: Math.round(26 * this.dmgScale),
+        speed: 330 * this.missileSpeedScale,
+        turn: 22 * this.missileTurnScale,
+        flareResist: this.flareResist,
       });
       explosions.muzzle(from, up, 0.35);
     }
@@ -1300,7 +1318,7 @@ export class HammerDrone implements Hostile {
         const u = THREE.MathUtils.clamp(this._b.copy(player.pos).sub(prev).dot(seg) / len2, 0, 1);
         const closest = this._b.copy(prev).addScaledVector(seg, u);
         if (closest.distanceToSquared(player.pos) < 1.35 * 1.35) {
-          player.hit(REPULSOR_DMG, closest, 'bullet');
+          player.hit(REPULSOR_DMG * this.dmgScale, closest, 'bullet');
           particles.burst('spark', closest, 10, 14, seg.normalize().negate(), 0.9);
           this.bolts.splice(i, 1);
           continue;

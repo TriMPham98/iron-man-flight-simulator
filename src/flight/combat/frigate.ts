@@ -6,7 +6,7 @@ import type { Round } from './drones';
 import type { Explosions } from './explosions';
 import type { Missiles } from './missiles';
 import { beam, box, frustum, loft, merge, paint, panelOn, quad, type Frustum, type Paint, type V3 } from './modelKit';
-import type { DamageKind, Hostile, PlayerTarget } from './types';
+import type { DamageKind, EnemyScale, Hostile, PlayerTarget } from './types';
 
 /**
  * The Hammer frigate: a 130 m warship steaming a slow circuit a few
@@ -456,10 +456,11 @@ export class ShipPart implements Hostile {
     readonly local: THREE.Vector3,
     /** What gets hidden when it's shot away. */
     readonly visual: THREE.Object3D | null,
+    hpScale = 1,
   ) {
     const s = PART_STATS[role];
     this.radius = s.radius;
-    this.maxHp = this.hp = s.hp;
+    this.maxHp = this.hp = Math.round(s.hp * hpScale);
     if (role === 'hull') this.span = [new THREE.Vector3(), new THREE.Vector3()];
   }
 
@@ -546,7 +547,23 @@ export class Frigate {
   private readonly _q2 = new THREE.Vector3();
   private readonly _qi = new THREE.Quaternion();
 
-  constructor(field: Heightfield, near: THREE.Vector3) {
+  private readonly hpScale: number;
+  private readonly dmgScale: number;
+  private readonly fireRateScale: number;
+  private readonly spreadScale: number;
+  private readonly missileSpeedScale: number;
+  private readonly missileTurnScale: number;
+  private readonly flareResist: number;
+
+  constructor(field: Heightfield, near: THREE.Vector3, scale?: EnemyScale) {
+    this.hpScale = scale?.hp ?? 1;
+    this.dmgScale = scale?.damage ?? 1;
+    this.fireRateScale = scale?.fireRate ?? 1;
+    this.spreadScale = scale?.spread ?? 1;
+    this.missileSpeedScale = scale?.missileSpeed ?? 1;
+    this.missileTurnScale = scale?.missileTurn ?? 1;
+    this.flareResist = scale?.flareResist ?? 0;
+    this.vlsReload = 6 / this.fireRateScale;
     this.build();
     this.hull = this.parts.find((p) => p.role === 'hull')!;
     this.radar = this.parts.find((p) => p.role === 'radar')!;
@@ -595,7 +612,7 @@ export class Frigate {
       this.mesh.add(lid);
       this.cells.push({ lid, at: new THREE.Vector3(VLS_AT.x + x, DECK + 1, VLS_AT.z + z), open: 0, firing: 0 });
     }
-    this.parts.push(new ShipPart(this, 'vls', new THREE.Vector3(0, DECK + 1.2, 30), null));
+    this.parts.push(new ShipPart(this, 'vls', new THREE.Vector3(0, DECK + 1.2, 30), null, this.hpScale));
 
     // The mast's search radar
     this.radarHead.position.set(0, DECK + 28.3, -6);
@@ -603,13 +620,13 @@ export class Frigate {
     this.lamp.position.set(0, 1.2, 0);
     this.radarHead.add(this.lamp);
     this.mesh.add(this.radarHead);
-    this.parts.push(new ShipPart(this, 'radar', new THREE.Vector3(0, DECK + 28.3, -6), this.radarHead));
+    this.parts.push(new ShipPart(this, 'radar', new THREE.Vector3(0, DECK + 28.3, -6), this.radarHead, this.hpScale));
 
     // CIWS mounts: forward on the bridge roof, aft on the hangar
     this.addCiws(new THREE.Vector3(0, DECK + 9, 6), true);
     this.addCiws(new THREE.Vector3(0, DECK + 7, -33), false);
 
-    this.parts.push(new ShipPart(this, 'hull', new THREE.Vector3(0, DECK + 2, -2), null));
+    this.parts.push(new ShipPart(this, 'hull', new THREE.Vector3(0, DECK + 2, -2), null, this.hpScale));
     this.mesh.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) o.castShadow = false;
     });
@@ -630,7 +647,7 @@ export class Frigate {
     yaw.add(pitch);
     root.add(yaw);
     this.mesh.add(root);
-    const part = new ShipPart(this, 'ciws', at.clone().add(new THREE.Vector3(0, 2, 0)), yaw);
+    const part = new ShipPart(this, 'ciws', at.clone().add(new THREE.Vector3(0, 2, 0)), yaw, this.hpScale);
     this.parts.push(part);
     this.ciws.push({ part, yaw, pitch, fwd, fireT: 0, pauseT: 1 + Math.random(), roundAcc: 0, soundT: 0, track: 0 });
   }
@@ -755,12 +772,12 @@ export class Frigate {
     c.yaw.updateMatrixWorld();
     const muzzle = this._w.set(0, 0, 2.6).applyMatrix4(c.pitch.matrixWorld);
     const dir = this._v.set(0, 0, 1).transformDirection(c.pitch.matrixWorld);
-    const spread = radar ? 0.004 : 0.012;
-    c.roundAcc += dt * CIWS_RATE;
+    const spread = (radar ? 0.004 : 0.012) * this.spreadScale;
+    c.roundAcc += dt * CIWS_RATE * this.fireRateScale;
     while (c.roundAcc >= 1) {
       c.roundAcc--;
       const d = new THREE.Vector3(dir.x + (Math.random() - 0.5) * spread * 2, dir.y + (Math.random() - 0.5) * spread * 2, dir.z + (Math.random() - 0.5) * spread * 2).normalize();
-      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(CIWS_ROUND).add(this.vel), life: 1.9, dmg: CIWS_DAMAGE });
+      rounds.push({ p: muzzle.clone(), v: d.multiplyScalar(CIWS_ROUND).add(this.vel), life: 1.9, dmg: CIWS_DAMAGE * this.dmgScale });
       if (Math.random() < 0.5) particles.emit('flash', muzzle, this.vel, { scale: 0.12 });
     }
     if (Math.random() < dt * 8) particles.emit('smoke', muzzle, this.vel, { scale: 0.35, life: 0.5 });
@@ -802,7 +819,7 @@ export class Frigate {
       if (field.raycast(eye, to.normalize(), d - 5) < 0) {
         this.vlsSalvo = VLS_SALVO;
         this.vlsT = 0.35;
-        this.vlsReload = 15 + Math.random() * 6;
+        this.vlsReload = (15 + Math.random() * 6) / this.fireRateScale;
         // The salvo's lids open first
         for (let k = 0; k < VLS_SALVO; k++) this.cells[(this.nextCell + k) % this.cells.length].firing = 0.35 + k * VLS_GAP + 0.6;
       }
@@ -815,7 +832,17 @@ export class Frigate {
     const cell = this.cells[this.nextCell++ % this.cells.length];
     const from = cell.at.clone().applyMatrix4(this.mesh.matrixWorld);
     const up = this._w.set(0, 1, 0).transformDirection(this.mesh.matrixWorld);
-    missiles.launch({ team: 'enemy', from, vel: up.clone().multiplyScalar(42).add(this.vel), target: player, coast: 0.6 });
+    missiles.launch({
+      team: 'enemy',
+      from,
+      vel: up.clone().multiplyScalar(42).add(this.vel),
+      target: player,
+      coast: 0.6,
+      damage: Math.round(26 * this.dmgScale),
+      speed: 330 * this.missileSpeedScale,
+      turn: 22 * this.missileTurnScale,
+      flareResist: this.flareResist,
+    });
     explosions.muzzle(from, up, 2.2);
     particles.burst('smoke', from, 6, 6, up, 1.2, { scale: 0.9 });
     events.emit('enemyMissile', { at: from, value: 1 });
