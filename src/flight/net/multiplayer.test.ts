@@ -458,3 +458,52 @@ describe('MultiplayerSession 2-Player End-to-End Sync', () => {
     session.dispose();
   });
 });
+
+/** A transport whose welcomes the test hands in by hand. */
+class ScriptedTransport extends MemoryTransport {
+  constructor() {
+    super(new MemoryRelay());
+  }
+  override connect(): void {
+    this.setStatus('connected', 'SCRIPTED');
+  }
+  welcome(id: string, role: 'host' | 'guest', peers: PeerInfo[] = []): void {
+    this.onControl({ type: 'welcome', id, room: 'STARK1', role, suit: 'ironman', mode: 'coop', peers, worldTime: 1 });
+  }
+}
+
+describe('MultiplayerSession welcome: rejoin vs a fresh seat', () => {
+  const setup = () => {
+    const game = makeStubGame();
+    const combat = game.combat as unknown as { hostiles: unknown[]; allies: unknown[]; puppet: boolean; clearHostiles: ReturnType<typeof vi.fn> };
+    combat.hostiles = [];
+    combat.allies = [];
+    combat.puppet = false;
+    combat.clearHostiles = vi.fn();
+    const t = new ScriptedTransport();
+    const session = new MultiplayerSession(game, {}, () => t);
+    session.joinRoom('STARK1');
+    return { session, combat, t };
+  };
+  const hostPeer: PeerInfo = { id: 'h1', role: 'host', suit: 'warmachine', mode: 'coop', callsign: 'RHODES' };
+
+  it("LOCAL 2-TAB's host-then-guest welcome (same id) seats us as guest on the host's fight", () => {
+    const { session, combat, t } = setup();
+    t.welcome('me42', 'host');
+    t.welcome('me42', 'guest', [hostPeer]);
+    expect(session.role).toBe('guest');
+    expect(combat.puppet).toBe(true);
+    expect(combat.clearHostiles).toHaveBeenCalled();
+    session.dispose();
+  });
+
+  it('a true rejoin (same id, same role) keeps the fight as it was', () => {
+    const { session, combat, t } = setup();
+    t.welcome('me42', 'guest', [hostPeer]);
+    combat.clearHostiles.mockClear();
+    t.welcome('me42', 'guest', [hostPeer]);
+    expect(combat.puppet).toBe(true);
+    expect(combat.clearHostiles).not.toHaveBeenCalled();
+    session.dispose();
+  });
+});

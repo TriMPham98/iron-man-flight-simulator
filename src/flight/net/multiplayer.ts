@@ -687,8 +687,10 @@ export class MultiplayerSession {
   private handleControl(msg: ServerControlMessage): void {
     switch (msg.type) {
       case 'welcome': {
-        // The link dropped and the relay gave our seat back: the fight carries on as it was
-        const rejoined = this.selfId !== '' && msg.id === this.selfId;
+        // The link dropped and the relay gave our seat back: the fight carries on as it was.
+        // Same id in a new role is a fresh seat (LOCAL 2-TAB welcomes as host, then as guest on
+        // finding a host; the relay hands back a guest seat if the other pilot took host meanwhile).
+        const rejoined = this.selfId !== '' && msg.id === this.selfId && msg.role === this.role;
         this.selfId = msg.id;
         this.room = msg.room;
         this.role = msg.role;
