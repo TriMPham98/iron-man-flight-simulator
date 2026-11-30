@@ -69,7 +69,7 @@ export interface SuitSpec {
 }
 
 /** What a cleared wave puts back on the house, by level of its defences (share of the whole). */
-const HOUSE_REPAIR = [0.05, 0.07, 0.09, 0.11, 0.13, 0.15];
+const HOUSE_REPAIR = [0.05, 0.06, 0.07, 0.08, 0.09, 0.10];
 /** R&D to patch up one percent of the house on the pad. */
 export const HOUSE_REPAIR_COST = 4;
 
@@ -169,8 +169,8 @@ const ARMOUR_RESERVES = [0, 0, 1, 1, 1, 2];
 const beamTime = step(1, 1.8);
 const beamCool = step(1, 0.6);
 const regen = step(1, 1.8);
-const boltDamage = step(1, 1.6);
-const boltInterval = step(1, 0.65);
+const boltDamage = step(1, 1.45);
+const boltInterval = step(1, 0.72);
 const missileLock = step(1, 0.6);
 const missileRange = step(1, 1.45);
 const podReload = step(1, 0.55);
@@ -188,9 +188,9 @@ const eccm = step(0, 0.8);
 /** Point defence, by level: seconds between shots (0 = none) and reach (m). */
 const PD_INTERVAL = [0, 9, 7.5, 6, 4.5, 3];
 const PD_RANGE = [0, 250, 300, 350, 420, 500];
-const houseTaken = step(1, 0.55);
+const houseTaken = step(1, 0.65);
 /** The house's own battery, by level: the odds it stops a round coming in. */
-const HOUSE_INTERCEPT = [0, 0.1, 0.2, 0.3, 0.4, 0.5];
+const HOUSE_INTERCEPT = [0, 0.07, 0.14, 0.21, 0.28, 0.35];
 
 /**
  * The ten systems, five levels each. A first wave buys a first level of
@@ -210,7 +210,7 @@ export const UPGRADES: readonly Upgrade[] = [
     ],
     perks: [
       { level: 3, name: 'REACTIVE PULSE', desc: 'Below 25% armour: auto EMP knockback + 2 s shield brace' },
-      { level: 5, name: 'AUTO-NANITE SURGE', desc: 'Reactive pulse also restores +15% armour & +25% overcharge' },
+      { level: 5, name: 'AUTO-NANITE SURGE', desc: 'Reactive pulse also restores +12% armour & +18% overcharge' },
     ],
     apply: (s, l) => {
       s.damageTaken = armourTaken(l);
@@ -230,8 +230,8 @@ export const UPGRADES: readonly Upgrade[] = [
       ['ARMOUR REGEN', (l) => pct(regen(l) - 1)],
     ],
     perks: [
-      { level: 3, name: 'CAPACITOR SIPHON', desc: '+35% overcharge charge rate & 10 s 400% duration' },
-      { level: 5, name: 'SUSTAINED OVERDRIVE', desc: '+70% overcharge charge rate & 12 s 400% duration' },
+      { level: 3, name: 'CAPACITOR SIPHON', desc: '+25% overcharge charge rate & 9.5 s 400% duration' },
+      { level: 5, name: 'SUSTAINED OVERDRIVE', desc: '+50% overcharge charge rate, 10.5 s duration & faster recharge' },
     ],
     apply: (s, l) => {
       s.unibeamTime = beamTime(l);
@@ -332,7 +332,7 @@ export const UPGRADES: readonly Upgrade[] = [
     ],
     perks: [
       { level: 3, name: 'TRANSONIC RAM SHIELD', desc: 'Wider +40% kinetic ramming & 45 m Mach-boost shock pulses' },
-      { level: 5, name: 'MACH 2.0 SUPERCRUISE', desc: 'Sustained 75 m supersonic aura shatters seekers & scatters drones' },
+      { level: 5, name: 'MACH 2.0 SUPERCRUISE', desc: 'Mach 2.0 shock pulse shatters up to 2 seekers (1.6 s cd) & scatters drones' },
     ],
     apply: (s, l) => {
       s.boostThrust = thrust(l);
@@ -352,8 +352,8 @@ export const UPGRADES: readonly Upgrade[] = [
       ['JAM RESIST', (l) => (l ? `${Math.round(eccm(l) * 100)}%` : 'NONE')],
     ],
     perks: [
-      { level: 3, name: 'WEAK-POINT TELEMETRY', desc: '+15% precision damage on assisted & open-bay targets' },
-      { level: 5, name: 'PREDICTIVE LOCK SUITE', desc: '+30% precision damage & 2× bonus on iced / bomber weak-points' },
+      { level: 3, name: 'WEAK-POINT TELEMETRY', desc: '+12% precision damage on assisted & +20% on weak-point targets' },
+      { level: 5, name: 'PREDICTIVE LOCK SUITE', desc: '+20% precision damage & +40% bonus on iced / open-bay weak-points' },
     ],
     apply: (s, l) => {
       s.assistRange = assist(l);
@@ -473,6 +473,8 @@ export class Upgrades {
   readonly state: UpgradeState;
   /** The live spec the suit's systems read (mutated in place on every change). */
   readonly spec = STOCK_SPEC();
+  /** Difficulty / mode R&D payout multiplier applied to combat/wave/physics/decoy events. */
+  rdMultiplier = 1;
   private readonly changed: Array<() => void> = [];
   /** Called with each award (points, what for), for the HUD. */
   onAward: (points: number, reason: string) => void = () => {};
@@ -549,13 +551,17 @@ export class Upgrades {
     this.onAward(points, reason);
   }
 
+  private scaleAward(pts: number): number {
+    return this.rdMultiplier === 1 ? pts : Math.round(pts * this.rdMultiplier);
+  }
+
   /** Pays out on the sim's events. */
   event(e: SimEvent): void {
     switch (e.kind) {
       case 'destroyed': {
         const kind = e.text as keyof typeof AWARD;
         const pts = AWARD[kind];
-        if (typeof pts === 'number') this.earn(pts, DOWNED[kind] ?? `${kind.toUpperCase()} DOWN`);
+        if (typeof pts === 'number') this.earn(this.scaleAward(pts), DOWNED[kind] ?? `${kind.toUpperCase()} DOWN`);
         break;
       }
       case 'waveStart':
@@ -568,8 +574,9 @@ export class Upgrades {
         const n = e.value ?? 1;
         // (the record moves before the payout, so the bay sees it as the points land)
         this.state.best = Math.max(this.state.best, n);
-        const pts = AWARD.waveBase + AWARD.wave * n;
-        this.earn(this.hitThisWave ? pts : Math.round(pts * 1.5), this.hitThisWave ? `WAVE ${n} CLEAR` : `WAVE ${n} · UNTOUCHED`);
+        const base = AWARD.waveBase + AWARD.wave * n;
+        const pts = this.hitThisWave ? base : Math.round(base * 1.5);
+        this.earn(this.scaleAward(pts), this.hitThisWave ? `WAVE ${n} CLEAR` : `WAVE ${n} · UNTOUCHED`);
         break;
       }
       case 'takeoff':
@@ -583,32 +590,32 @@ export class Upgrades {
       case 'padLanding': {
         const grade = e.text as 'bullseye' | 'centred' | 'onPad';
         if (!this.autoLanded && e.t - this.tookOff >= LANDING_MIN_AIR && grade in AWARD) {
-          this.earn(AWARD[grade], grade === 'onPad' ? 'ON THE PAD' : `${grade.toUpperCase()} LANDING`);
+          this.earn(this.scaleAward(AWARD[grade]), grade === 'onPad' ? 'ON THE PAD' : `${grade.toUpperCase()} LANDING`);
         }
         // (one payout a flight)
         this.tookOff = Infinity;
         break;
       }
       case 'missileDecoyed':
-        this.earn(AWARD.decoy, 'DECOYED');
+        this.earn(this.scaleAward(AWARD.decoy), 'DECOYED');
         break;
       case 'sonicBoom':
         if (!this.boomPaid) {
           this.boomPaid = true;
-          this.earn(AWARD.sonicBoom, 'MACH 1');
+          this.earn(this.scaleAward(AWARD.sonicBoom), 'MACH 1');
         }
         break;
       case 'heroSlam':
-        this.earn(AWARD.heroSlam * Math.max(1, e.value ?? 1), 'SHOCKWAVE SLAM');
+        this.earn(this.scaleAward(AWARD.heroSlam * Math.max(1, e.value ?? 1)), 'SHOCKWAVE SLAM');
         break;
       case 'kineticRam':
-        this.earn(AWARD.kineticRam, 'KINETIC RAM');
+        this.earn(this.scaleAward(AWARD.kineticRam), 'KINETIC RAM');
         break;
       case 'iceKill':
-        this.earn(AWARD.iceKill, 'ICING KILL');
+        this.earn(this.scaleAward(AWARD.iceKill), 'ICING KILL');
         break;
       case 'payloadDetonation':
-        this.earn(AWARD.payloadDetonation + Math.max(0, e.value ?? 0) * 15, 'PAYLOAD CHAIN-DETONATION');
+        this.earn(this.scaleAward(AWARD.payloadDetonation + Math.max(0, e.value ?? 0) * 15), 'PAYLOAD CHAIN-DETONATION');
         break;
     }
   }

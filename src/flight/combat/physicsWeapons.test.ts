@@ -9,6 +9,8 @@ import { Missiles } from './missiles';
 import {
   ENEMY_ICING_ALT,
   ICING_JARVIS_LINE,
+  MACH_SHATTER_COOLDOWN,
+  MACH_SHATTER_MAX,
   PhysicsWeapons,
   RAM_MIN_SPEED,
   RAM_UNBOOSTED_SUIT_DAMAGE,
@@ -486,5 +488,58 @@ describe('Pillar 1 — Mach 1 Shockwave & Kinetic Ramming', () => {
     const stubWeapons = { unibeamHeat: 0, unibeamOverheat: false, unibeamOn: false, spec: STOCK_SPEC() } as never;
     pw.update(1.0, stubModel, stubWeapons, [], ms, player, ground, particles, explosions, bus);
     expect(pw.group.children.length).toBe(0);
+  });
+
+  it('Propulsion L5 Mach 2.0 aura shatters at most 2 nearest enemy seekers then enforces 1.6 s cooldown', () => {
+    const pw = new PhysicsWeapons();
+    const { stub: particles } = makeParticles();
+    const { stub: explosions } = makeExplosions();
+    const { bus } = makeBus();
+    const ground = makeGround({ y: 0 });
+    const ms = new Missiles(particles, explosions, ground, bus);
+    const { target: player } = makePlayer(v(0, 500, 0), v(0, 0, 420));
+
+    // Launch 4 enemy seekers within 55 m at distinct distances (15m, 25m, 40m, 50m),
+    // 1 enemy seeker outside 55 m (70m), and 1 player missile inside 55 m (10m)
+    ms.launch({ team: 'enemy', from: v(0, 500, 50), vel: v(0, 0, -50), target: player });
+    ms.launch({ team: 'enemy', from: v(0, 500, 15), vel: v(0, 0, -50), target: player });
+    ms.launch({ team: 'enemy', from: v(0, 500, 40), vel: v(0, 0, -50), target: player });
+    ms.launch({ team: 'enemy', from: v(0, 500, 25), vel: v(0, 0, -50), target: player });
+    ms.launch({ team: 'enemy', from: v(0, 500, 70), vel: v(0, 0, -50), target: player });
+    ms.launch({ team: 'player', from: v(0, 500, 10), vel: v(0, 0, 200), target: null });
+    const [m50, m15, m40, m25, m70, mPlayer] = ms.live;
+
+    const model = { pos: v(0, 500, 0), vel: v(0, 0, 420), speed: 420, mach: 1.25, boosting: true };
+
+    // First pulse shatters only the 2 nearest enemy seekers (15 m and 25 m)
+    const r1 = pw.updateMachAura(1 / 60, model, [], ms, particles, 2);
+    expect(r1.missilesShattered).toBe(MACH_SHATTER_MAX);
+    expect(ms.live).not.toContain(m15);
+    expect(ms.live).not.toContain(m25);
+    expect(ms.live).toContain(m40);
+    expect(ms.live).toContain(m50);
+    expect(ms.live).toContain(m70);
+    expect(ms.live).toContain(mPlayer);
+
+    // Next frame inside cooldown: 0 shattered
+    const r2 = pw.updateMachAura(0.5, model, [], ms, particles, 2);
+    expect(r2.missilesShattered).toBe(0);
+
+    // Cooldown continues ticking even while not boosting, and triggers once 1.6 s has elapsed
+    const r3 = pw.updateMachAura(MACH_SHATTER_COOLDOWN - 0.5, { ...model, boosting: false }, [], ms, particles, 2);
+    expect(r3.missilesShattered).toBe(0);
+
+    const r4 = pw.updateMachAura(1 / 60, model, [], ms, particles, 2);
+    expect(r4.missilesShattered).toBe(MACH_SHATTER_MAX);
+    expect(ms.live).not.toContain(m40);
+    expect(ms.live).not.toContain(m50);
+    expect(ms.live).toContain(m70);
+    expect(ms.live).toContain(mPlayer);
+
+    // reset() clears shatter cooldown immediately
+    ms.launch({ team: 'enemy', from: v(0, 500, 20), vel: v(0, 0, -50), target: player });
+    pw.reset();
+    const r5 = pw.updateMachAura(1 / 60, model, [], ms, particles, 2);
+    expect(r5.missilesShattered).toBe(1);
   });
 });

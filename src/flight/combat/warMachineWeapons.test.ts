@@ -541,4 +541,78 @@ describe('War Machine Unique Weapons, Animations & Soundscape', () => {
       expect(beamDmg).toBeLessThan(100 * DUEL_UNIBEAM_DPS_SCALE + 20);
     });
   });
+
+  describe('L5 Sensor Crit & War Machine M134 Balance Caps', () => {
+    it('applies tuned sensorCritMultiplier tiers for assisted and weak-point targets', () => {
+      const h = makeHarness();
+      const target = Object.assign(makeHostile(601, new THREE.Vector3(0, 200, 300), 500), {
+        bayOpen: false,
+        frozen: false,
+        iced: false,
+      });
+
+      // Stock (tier 0)
+      h.combat.weapons.spec.sensorCritTier = 0;
+      h.combat.weapons.assist = target;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBe(1);
+
+      // L3 (tier 1): +12% assisted, +20% weak-point
+      h.combat.weapons.spec.sensorCritTier = 1;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.12);
+      h.combat.weapons.assist = null;
+      h.combat.weapons.minigunTarget = target;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.12);
+      target.bayOpen = true;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.2);
+
+      // L5 (tier 2): +20% assisted, +40% weak-point
+      h.combat.weapons.spec.sensorCritTier = 2;
+      target.bayOpen = false;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.2);
+      target.frozen = true;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.4);
+      target.frozen = false;
+      target.iced = true;
+      expect(h.combat.weapons.sensorCritMultiplier(target)).toBeCloseTo(1.4);
+    });
+
+    it('applies diminishing repulsorDamage scaling to War Machine M134 tracers and tuned kill overcharge feed', () => {
+      // 1. Stock M134 tracer deals exact MINIGUN_DAMAGE (20) per hit
+      const stockH = makeHarness();
+      const stockTarget = makeHostile(602, new THREE.Vector3(0, 200, 260), 1000);
+      stockH.combat.hostiles.push(stockTarget);
+      fly(stockH, 0.45, { unibeam: true });
+      const stockHits = stockH.log.filter((e) => e.kind === 'minigunHit' && e.value === 1).length;
+      expect(stockHits).toBeGreaterThan(0);
+      expect(1000 - stockTarget.hp).toBeCloseTo(stockHits * MINIGUN_DAMAGE, 2);
+
+      // 2. L5 M134 tracer applies diminishing scaling: 1 + (1.45 - 1) * 0.65 = 1.2925× (not full 1.45×)
+      const l5H = makeHarness();
+      l5H.combat.weapons.spec.repulsorDamage = 1.45;
+      const l5Target = makeHostile(603, new THREE.Vector3(0, 200, 260), 1000);
+      l5H.combat.hostiles.push(l5Target);
+      fly(l5H, 0.45, { unibeam: true });
+      const l5Hits = l5H.log.filter((e) => e.kind === 'minigunHit' && e.value === 1).length;
+      expect(l5Hits).toBeGreaterThan(0);
+      const expectedPerHit = MINIGUN_DAMAGE * (1 + (1.45 - 1) * 0.65);
+      expect(1000 - l5Target.hp).toBeCloseTo(l5Hits * expectedPerHit, 2);
+      expect(1000 - l5Target.hp).toBeLessThan(l5Hits * MINIGUN_DAMAGE * 1.45);
+
+      // 3. M134 kill feeds 0.10 overcharge (down from 0.14); Iron Man unibeam kill feeds 0.16 (down from 0.22)
+      const ocWm = makeHarness();
+      const fragile1 = makeHostile(604, new THREE.Vector3(0, 200, 220), 10);
+      ocWm.combat.hostiles.push(fragile1);
+      fly(ocWm, 0.35, { unibeam: true });
+      expect(fragile1.alive).toBe(false);
+      expect(ocWm.combat.reactor.overcharge).toBeCloseTo(0.10, 3);
+
+      const ocIm = makeHarness();
+      ocIm.combat.weapons.setVariant('ironman');
+      const fragile2 = makeHostile(605, new THREE.Vector3(0, 200, 220), 10);
+      ocIm.combat.hostiles.push(fragile2);
+      fly(ocIm, 1.1, { unibeam: true });
+      expect(fragile2.alive).toBe(false);
+      expect(ocIm.combat.reactor.overcharge).toBeCloseTo(0.16, 3);
+    });
+  });
 });

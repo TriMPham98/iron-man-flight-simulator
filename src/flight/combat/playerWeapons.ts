@@ -1415,10 +1415,11 @@ export class PlayerWeapons {
           struck = h;
           // Sensors L3/L5 Weak-Point Telemetry precision bonus on assisted / weak-point targets
           const sensorBonus = this.sensorCritMultiplier(h);
+          const tracerDmgScale = 1 + (this.spec.repulsorDamage - 1) * 0.65;
           const base = isBuster
             ? BUSTER_DAMAGE
             : isTracer
-              ? MINIGUN_DAMAGE * this.spec.repulsorDamage * this.reactorMods.unibeamDps * (this.isDuelTarget(h) ? DUEL_MINIGUN_DMG_SCALE : 1)
+              ? MINIGUN_DAMAGE * tracerDmgScale * this.reactorMods.unibeamDps * (this.isDuelTarget(h) ? DUEL_MINIGUN_DMG_SCALE : 1)
               : (isRepulsor ? REPULSOR_DAMAGE : CANNON_DAMAGE) * this.spec.repulsorDamage * this.reactorMods.repulsorDamage;
           const killed = h.damage(base * sensorBonus, hit, isRepulsor ? 'repulsor' : 'bullet');
           if (isBuster) {
@@ -1430,7 +1431,7 @@ export class PlayerWeapons {
           }
           if (killed) {
             this.onKill(h);
-            if (isTracer) this.reactor?.feedOvercharge(0.14, 'minigunKill', h.pos);
+            if (isTracer) this.reactor?.feedOvercharge(0.10, 'minigunKill', h.pos);
           }
           // Repulsors L3/L5 Capstone: Concussive Pulse / Overcharged Palm Shockwave
           if (!isTracer && !isBuster && this.spec.repulsorBlastTier > 0) {
@@ -1712,7 +1713,7 @@ export class PlayerWeapons {
           const duelScale = duelFoe ? DUEL_UNIBEAM_DPS_SCALE : 1;
           if (h.damage(UNIBEAM_DPS * duelScale * this.reactorMods.unibeamDps * sensorMult * dt * power, at, 'unibeam')) {
             this.onKill(h);
-            this.reactor?.feedOvercharge(0.22, 'unibeamKill', h.pos);
+            this.reactor?.feedOvercharge(0.16, 'unibeamKill', h.pos);
           }
           if (Math.random() < 0.8) P.burst('spark', at, 3, 22, this._n.copy(dir).negate(), 1.2);
           P.emit('plasma', at, h.vel, { scale: 3 });
@@ -1960,15 +1961,15 @@ export class PlayerWeapons {
   }
 
   /** Sensors L3/L5 Weak-Point Telemetry damage multiplier. */
-  private sensorCritMultiplier(h: Hostile): number {
+  sensorCritMultiplier(h: Hostile): number {
     const tier = this.spec.sensorCritTier;
     if (tier === 0) return 1;
     const isWeak =
       (h as { bayOpen?: boolean }).bayOpen === true ||
       (h as { frozen?: boolean; iced?: boolean }).frozen === true ||
       (h as { iced?: boolean }).iced === true;
-    if (isWeak) return tier === 2 ? 1.55 : 1.25;
-    if (h === this.assist || h === this.minigunTarget) return tier === 2 ? 1.3 : 1.15;
+    if (isWeak) return tier === 2 ? 1.4 : 1.2;
+    if (h === this.assist || h === this.minigunTarget) return tier === 2 ? 1.2 : 1.12;
     return 1;
   }
 

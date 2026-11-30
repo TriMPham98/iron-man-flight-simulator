@@ -132,6 +132,9 @@ export const RAM_UNBOOSTED_SUIT_DAMAGE = 6;
 export const SONIC_SHOCK_RADIUS = 160;
 export const SONIC_DRONE_IMPULSE = 85;
 export const SONIC_DESTABILIZE_TIME = 2.4;
+/** Propulsion L5 Mach 2.0 aura seeker shatter cap and cooldown (s). */
+export const MACH_SHATTER_COOLDOWN = 1.6;
+export const MACH_SHATTER_MAX = 2;
 
 /** Light aircraft eligible for kinetic ram takedowns and Mach 1 shockwave knockback. */
 export function isLightAircraft(kind: HostileKind | DroneType): boolean {
@@ -184,6 +187,7 @@ export class PhysicsWeapons {
   private readonly frostAcc = new WeakMap<Drone, number>();
   private steamAcc = 0;
   private auraPulseT = 0;
+  private shatterCd = 0;
   private iceCalloutDone = false;
   private splashCalloutDone = false;
   private pendingShake = 0;
@@ -203,6 +207,7 @@ export class PhysicsWeapons {
     this.hasPrevPos = false;
     this.steamAcc = 0;
     this.auraPulseT = 0;
+    this.shatterCd = 0;
     this.iceCalloutDone = false;
     this.splashCalloutDone = false;
     this.pendingShake = 0;
@@ -551,6 +556,7 @@ export class PhysicsWeapons {
     particles: Particles,
     tier: 0 | 1 | 2,
   ): { dronesPushed: number; missilesShattered: number } {
+    this.shatterCd = Math.max(0, this.shatterCd - dt);
     if (tier === 0 || !model.boosting) {
       this.auraPulseT = Math.max(0, this.auraPulseT - dt);
       return { dronesPushed: 0, missilesShattered: 0 };
@@ -565,12 +571,18 @@ export class PhysicsWeapons {
     let missilesShattered = 0;
     const radius = tier === 2 ? 75 : 45;
 
-    // L5: continuous seeker-shattering shock cone while boosting supersonic
-    if (tier === 2) {
-      const closeSeekers = missiles.live.filter((m) => m.team === 'enemy' && m.pos.distanceTo(model.pos) <= 55);
+    // L5: seeker-shattering shock cone while boosting supersonic (capped + on cooldown)
+    if (tier === 2 && this.shatterCd <= 0) {
+      const closeSeekers = missiles.live
+        .filter((m) => m.team === 'enemy' && m.pos.distanceTo(model.pos) <= 55)
+        .sort((a, b) => a.pos.distanceToSquared(model.pos) - b.pos.distanceToSquared(model.pos))
+        .slice(0, MACH_SHATTER_MAX);
       for (const m of closeSeekers) {
         missiles.shootDown(m);
         missilesShattered++;
+      }
+      if (missilesShattered > 0) {
+        this.shatterCd = MACH_SHATTER_COOLDOWN;
       }
     }
 

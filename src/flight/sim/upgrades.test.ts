@@ -68,6 +68,11 @@ describe('Upgrades', () => {
     expect(top.damageTaken).toBeLessThan(0.75);
     expect(top.reserves).toBe(2);
     expect(top.boostSpeed).toBeGreaterThan(1.25);
+    expect(top.repulsorDamage).toBeCloseTo(1.45);
+    expect(top.repulsorInterval).toBeCloseTo(0.72);
+    expect(top.houseDamage).toBeCloseTo(0.65);
+    expect(top.houseRepair).toBeCloseTo(0.10);
+    expect(top.houseIntercept).toBeCloseTo(0.35);
   });
 
   it('takes many runs to max the suit', () => {
@@ -171,5 +176,61 @@ describe('Upgrades', () => {
     for (const text of ['interceptor', 'jammer', 'bomber', 'boss', 'dreadnought']) u.event(ev('destroyed', 0, { text }));
     expect(u.state.rd).toBe(AWARD.interceptor + AWARD.jammer + AWARD.bomber + AWARD.boss + AWARD.dreadnought);
     expect(got).toEqual(['INTERCEPTOR DOWN', 'JAMMER DOWN', 'BOMBER DOWN', 'DREADNOUGHT SYSTEM OUT', 'DREADNOUGHT DOWN']);
+  });
+
+  it('scales combat, wave, decoy, and physics payouts by rdMultiplier without altering direct earn()', () => {
+    const u = new Upgrades(memory());
+    expect(u.rdMultiplier).toBe(1);
+    u.rdMultiplier = 1.6;
+
+    // Combat kill
+    u.event(ev('destroyed', 0, { text: 'drone' }));
+    const afterDrone = Math.round(AWARD.drone * 1.6);
+    expect(u.state.rd).toBe(afterDrone);
+
+    // Wave clear (untouched)
+    u.event(ev('waveStart', 0, { value: 3 }));
+    u.event(ev('waveClear', 0, { value: 3 }));
+    const waveUntouched = Math.round(Math.round((AWARD.waveBase + AWARD.wave * 3) * 1.5) * 1.6);
+    expect(u.state.rd).toBe(afterDrone + waveUntouched);
+
+    // Wave clear (hit taken)
+    u.event(ev('waveStart', 0, { value: 4 }));
+    u.event(ev('hitArmor', 0, { value: 5 }));
+    u.event(ev('waveClear', 0, { value: 4 }));
+    const waveHit = Math.round((AWARD.waveBase + AWARD.wave * 4) * 1.6);
+    expect(u.state.rd).toBe(afterDrone + waveUntouched + waveHit);
+
+    // Decoy + physics bonuses
+    u.event(ev('missileDecoyed'));
+    u.event(ev('takeoff', 0));
+    u.event(ev('sonicBoom', 1));
+    u.event(ev('heroSlam', 2, { value: 2 }));
+    u.event(ev('kineticRam', 3));
+    u.event(ev('iceKill', 4));
+    u.event(ev('payloadDetonation', 5, { value: 1 }));
+    const extras =
+      Math.round(AWARD.decoy * 1.6) +
+      Math.round(AWARD.sonicBoom * 1.6) +
+      Math.round(AWARD.heroSlam * 2 * 1.6) +
+      Math.round(AWARD.kineticRam * 1.6) +
+      Math.round(AWARD.iceKill * 1.6) +
+      Math.round((AWARD.payloadDetonation + 15) * 1.6);
+    expect(u.state.rd).toBe(afterDrone + waveUntouched + waveHit + extras);
+
+    // Direct earn() stays exact
+    const beforeDirect = u.state.rd;
+    u.earn(100, 'mission');
+    expect(u.state.rd).toBe(beforeDirect + 100);
+  });
+
+  it('exposes accurate tuned perk descriptions for Armour, Reactor, Propulsion, and Sensors', () => {
+    const byId = (id: string) => UPGRADES.find((u) => u.id === id)!;
+    expect(byId('armour').perks[1].desc).toContain('+12% armour & +18% overcharge');
+    expect(byId('reactor').perks[0].desc).toContain('+25% overcharge charge rate & 9.5 s');
+    expect(byId('reactor').perks[1].desc).toContain('+50% overcharge charge rate, 10.5 s');
+    expect(byId('propulsion').perks[1].desc).toContain('up to 2 seekers (1.6 s cd)');
+    expect(byId('sensors').perks[0].desc).toContain('+12% precision damage on assisted & +20%');
+    expect(byId('sensors').perks[1].desc).toContain('+20% precision damage & +40%');
   });
 });

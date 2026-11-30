@@ -142,6 +142,8 @@ export const OVERCHARGE_MODIFIERS: Readonly<ReactorModifiers> = {
 
 /** Duration of the 400% overcharge state (s). */
 export const OVERCHARGE_DURATION = 8.0;
+/** Post-Overcharge capacitor lockout duration before recharge resumes (s). */
+export const OVERCHARGE_COOLDOWN = 6.0;
 /** Minimum seconds between JARVIS power-routing callouts. */
 export const REACTOR_CALLOUT_COOLDOWN = 3.0;
 /** Maximum reactor heat (0–1) at which the wrist laser cutter may fire outside overcharge. */
@@ -185,6 +187,8 @@ export class ReactorPower {
   overcharge = 0;
   /** Seconds left in 400% overcharge (0 when inactive). */
   overchargeRemaining = 0;
+  /** Seconds left in post-Overcharge capacitor lockout before recharge resumes. */
+  overchargeCooldown = 0;
   /** Decaying 0–1 flash when overcharge triggers or mode switches. */
   overchargePulse = 0;
   modePulse = 0;
@@ -200,14 +204,19 @@ export class ReactorPower {
 
   constructor(private readonly events?: EventBus) {}
 
-  /** Active overcharge duration (s), extended by Arc Reactor L3 (+2 s) and L5 (+4 s). */
+  /** Active overcharge duration (s), extended by Arc Reactor L3 (+1.5 s) and L5 (+2.5 s). */
   get overchargeDuration(): number {
-    return OVERCHARGE_DURATION + (this.capTier === 2 ? 4 : this.capTier === 1 ? 2 : 0);
+    return OVERCHARGE_DURATION + (this.capTier === 2 ? 2.5 : this.capTier === 1 ? 1.5 : 0);
   }
 
-  /** Overcharge gain multiplier from Arc Reactor capstones (1× / 1.35× / 1.7×). */
+  /** Post-overcharge lockout duration (s), shortened by Arc Reactor L3 (-1.0 s) and L5 (-1.5 s). */
+  get overchargeCooldownDuration(): number {
+    return OVERCHARGE_COOLDOWN - (this.capTier === 2 ? 1.5 : this.capTier === 1 ? 1.0 : 0);
+  }
+
+  /** Overcharge gain multiplier from Arc Reactor capstones (1× / 1.25× / 1.5×). */
   get overchargeGainMult(): number {
-    return this.capTier === 2 ? 1.7 : this.capTier === 1 ? 1.35 : 1;
+    return this.capTier === 2 ? 1.5 : this.capTier === 1 ? 1.25 : 1;
   }
 
   get overchargeActive(): boolean {
@@ -265,7 +274,7 @@ export class ReactorPower {
    * combat, bosses, or missions can charge the suit's arc reactor.
    */
   feedOvercharge(amount: number, reason: string, at?: THREE.Vector3): number {
-    if (amount <= 0 || !Number.isFinite(amount) || this.overchargeActive) return 0;
+    if (amount <= 0 || !Number.isFinite(amount) || this.overchargeActive || this.overchargeCooldown > 0) return 0;
     const before = this.overcharge;
     this.overcharge = Math.min(1, this.overcharge + amount * this.overchargeGainMult);
     const added = this.overcharge - before;
@@ -312,6 +321,7 @@ export class ReactorPower {
     if (suitDown && this.overchargeActive) {
       this.overchargeRemaining = 0;
       this.overcharge = 0;
+      this.overchargeCooldown = 0;
       this.syncModifiers();
       this.events?.emit('reactorOvercharge', { value: 0 });
       return;
@@ -320,10 +330,13 @@ export class ReactorPower {
       this.overchargeRemaining = Math.max(0, this.overchargeRemaining - dt);
       this.overcharge = this.overchargeRemaining / this.overchargeDuration;
       if (this.overchargeRemaining <= 0) {
+        this.overchargeCooldown = this.overchargeCooldownDuration;
         this.syncModifiers();
         this.events?.emit('reactorOvercharge', { value: 0 });
         this.events?.emit('reactorMode', { text: this.mode });
       }
+    } else if (this.overchargeCooldown > 0) {
+      this.overchargeCooldown = Math.max(0, this.overchargeCooldown - dt);
     }
   }
 
@@ -332,6 +345,7 @@ export class ReactorPower {
     this.mode = 'BALANCED';
     this.overcharge = 0;
     this.overchargeRemaining = 0;
+    this.overchargeCooldown = 0;
     this.overchargePulse = 0;
     this.modePulse = 0;
     this.lastFeedReason = '';

@@ -8,6 +8,7 @@ import {
   LASER_CUTTER_COOLDOWN,
   LASER_CUTTER_MAX_HEAT,
   MODE_MODIFIERS,
+  OVERCHARGE_COOLDOWN,
   OVERCHARGE_DURATION,
   OVERCHARGE_MODIFIERS,
   REACTOR_CALLOUT_COOLDOWN,
@@ -236,7 +237,71 @@ describe('ReactorPower', () => {
     reactor.reset();
     expect(reactor.mode).toBe('BALANCED');
     expect(reactor.overcharge).toBe(0);
+    expect(reactor.overchargeCooldown).toBe(0);
     expect(reactor.modifiers).toEqual(STOCK_REACTOR_MODIFIERS());
+  });
+
+  it('enforces post-overcharge cooldown lockout across stock, L3, and L5 capacitor tiers', () => {
+    const reactor = new ReactorPower();
+    expect(reactor.overchargeDuration).toBe(OVERCHARGE_DURATION);
+    expect(reactor.overchargeGainMult).toBe(1);
+    expect(reactor.overchargeCooldownDuration).toBe(OVERCHARGE_COOLDOWN);
+
+    // Stock: trigger overcharge and run until it expires
+    reactor.feedOvercharge(1, 'test');
+    expect(reactor.overchargeActive).toBe(true);
+    reactor.update(OVERCHARGE_DURATION + 0.01);
+    expect(reactor.overchargeActive).toBe(false);
+    expect(reactor.overchargeCooldown).toBeCloseTo(OVERCHARGE_COOLDOWN);
+
+    // Lockout blocks feedOvercharge and SHIELDS absorption until cooldown elapses
+    reactor.setMode('SHIELDS');
+    expect(reactor.feedOvercharge(0.5, 'blocked')).toBe(0);
+    expect(reactor.onArmorHit(30)).toBe(0);
+    expect(reactor.overcharge).toBe(0);
+
+    // Halfway through lockout, still blocked
+    reactor.update(OVERCHARGE_COOLDOWN / 2);
+    expect(reactor.overchargeCooldown).toBeCloseTo(OVERCHARGE_COOLDOWN / 2);
+    expect(reactor.feedOvercharge(0.5, 'stillBlocked')).toBe(0);
+
+    // Remaining lockout elapses -> recharge resumes
+    reactor.update(OVERCHARGE_COOLDOWN / 2 + 0.01);
+    expect(reactor.overchargeCooldown).toBe(0);
+    expect(reactor.feedOvercharge(0.4, 'resumed')).toBeCloseTo(0.4);
+
+    // L3 (capTier = 1): +25% charge rate, 9.5 s duration, 5.0 s lockout
+    reactor.reset();
+    reactor.capTier = 1;
+    expect(reactor.overchargeDuration).toBe(9.5);
+    expect(reactor.overchargeGainMult).toBe(1.25);
+    expect(reactor.overchargeCooldownDuration).toBe(5.0);
+    expect(reactor.feedOvercharge(0.4, 'l3')).toBeCloseTo(0.5);
+    reactor.feedOvercharge(0.5, 'l3full');
+    expect(reactor.overchargeActive).toBe(true);
+    reactor.update(9.51);
+    expect(reactor.overchargeActive).toBe(false);
+    expect(reactor.overchargeCooldown).toBe(5.0);
+
+    // L5 (capTier = 2): +50% charge rate, 10.5 s duration, 4.5 s lockout; suitDown clears lockout
+    reactor.reset();
+    reactor.capTier = 2;
+    expect(reactor.overchargeDuration).toBe(10.5);
+    expect(reactor.overchargeGainMult).toBe(1.5);
+    expect(reactor.overchargeCooldownDuration).toBe(4.5);
+    reactor.feedOvercharge(0.7, 'l5');
+    expect(reactor.overchargeActive).toBe(true);
+    reactor.update(10.51);
+    expect(reactor.overchargeActive).toBe(false);
+    expect(reactor.overchargeCooldown).toBe(4.5);
+
+    // If suit goes down during overcharge, lockout is cleared to 0
+    reactor.update(4.6);
+    reactor.feedOvercharge(1, 'l5again');
+    expect(reactor.overchargeActive).toBe(true);
+    reactor.update(0.1, true);
+    expect(reactor.overchargeActive).toBe(false);
+    expect(reactor.overchargeCooldown).toBe(0);
   });
 });
 
