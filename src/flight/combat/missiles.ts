@@ -41,6 +41,8 @@ export interface Missile {
   laid: number;
   heavy: boolean;
   decoyed: boolean;
+  /** Fraction [0, 0.85] by which enemy seekers resist flare/bloom decoys. */
+  flareResist: number;
 }
 
 const TEAM_COLORS: Record<Style, { body: THREE.Color; nose: THREE.Color }> = {
@@ -257,6 +259,10 @@ export class Missiles {
     /** Optional damage / blast overrides (e.g. War Machine's shoulder pod). */
     damage?: number;
     blast?: number;
+    /** Optional cruise speed (m/s), turn G-limit, and decoy resistance [0, 0.85]. */
+    speed?: number;
+    turn?: number;
+    flareResist?: number;
   }): void {
     const heavy = !!opts.heavy;
     const wm = opts.style === 'warmachine';
@@ -279,7 +285,7 @@ export class Missiles {
     glow.visible = false;
     this.group.add(glow);
     const player = opts.team === 'player';
-    const base = player ? (heavy ? 640 : 430) : 330;
+    const base = opts.speed ?? (player ? (heavy ? 640 : 430) : 330);
     this.live.push({
       team: opts.team,
       style,
@@ -288,7 +294,7 @@ export class Missiles {
       // A rocket off a fast suit still gains on it
       speed: Math.max(base, opts.vel.length() + (heavy ? 220 : 160)),
       accel: player ? 260 : 120,
-      turn: player ? 34 : 22,
+      turn: opts.turn ?? (player ? 34 : 22),
       // (a strike on the house flies the long way round, over the hills)
       life: player ? 9 : opts.onImpact ? 22 : 12,
       age: 0,
@@ -303,6 +309,7 @@ export class Missiles {
       laid: 0,
       heavy,
       decoyed: false,
+      flareResist: THREE.MathUtils.clamp(opts.flareResist ?? 0, 0, 0.85),
     });
     this.syncInstances(this._camAge < 0.25 ? this._camPos : opts.from);
   }
@@ -312,7 +319,7 @@ export class Missiles {
     for (const m of this.live) {
       if (m.team !== 'enemy' || m.decoyed || !isPlayer(m.target)) continue;
       if (m.pos.distanceTo(suitPos) > 900) continue;
-      if (Math.random() < 0.62) {
+      if (Math.random() < 0.62 * (1 - m.flareResist)) {
         m.target = decoy;
         m.decoyed = true;
         this.events.emit('missileDecoyed', { at: m.pos });
@@ -335,7 +342,7 @@ export class Missiles {
       const dist = rel.length();
       const closing = -rel.dot(this._d.copy(m.vel).sub(suitVel)) / Math.max(dist, 1e-3);
       if (closing <= 0 || dist / closing > window) continue;
-      if (Math.random() < chance) {
+      if (Math.random() < chance * (1 - m.flareResist * 0.5)) {
         m.target = decoy;
         m.decoyed = true;
         pulled++;
