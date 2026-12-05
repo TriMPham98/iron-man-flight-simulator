@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ATMOSPHERE_GLSL } from './atmosphere';
-import { Felling } from './felling';
 import { SUN_DIR } from './config';
 import { HOME, coastZ, type Heightfield } from './heightfield';
 import { rockOver } from './houseCliff';
@@ -33,8 +32,7 @@ import { rockOver } from './houseCliff';
  * drawn, culled, cut down and handed over by the one path (see
  * {@link Species}).
  * Cells are culled against a widened view frustum and the instance lists
- * rebuilt only when the eye has moved or turned enough to need it (or the
- * unibeam has cut something down: see {@link Felling}).
+ * rebuilt only when the eye has moved or turned enough to need it.
  */
 
 const CELL = 128;
@@ -927,28 +925,6 @@ const CARD_MAP_GLSL = /* glsl */ `
   diffuseColor.rgb *= leaf.rgb * 1.32;
 `;
 
-// Felled trees: the close build, kept on one side of the cut (no sway)
-const FELL_VERT_PARS = /* glsl */ `
-attribute vec3 aCut; // cut height (model units), side kept (+1 above, −1 below), heat 0–1
-varying vec3 vInstWorld;
-varying vec3 vCut;
-`;
-const FELL_VERT_BEGIN = /* glsl */ `
-  vec3 transformed = vec3(position);
-  vInstWorld = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  vCut = vec3((position.y - aCut.x) * aCut.y, aCut.y, aCut.z);
-`;
-const FELL_FRAG_PARS = /* glsl */ `
-${NEAR_FRAG_PARS}
-varying vec3 vCut;
-`;
-const FELL_COLOR_GLSL = /* glsl */ `
-  #include <color_fragment>
-  // The cut: the inside of the trunk's tube charred, its rim glowing while hot
-  float fellRim = 1.0 - smoothstep(0.0, 0.45, vCut.x);
-  if (!gl_FrontFacing && vCut.x < 1.2) diffuseColor.rgb = vec3(0.02, 0.016, 0.012);
-`;
-
 const impVertPars = (kinds: number) => /* glsl */ `
 attribute vec4 iA; // x y z, height scale
 attribute vec2 iB; // width scale, kind
@@ -1347,28 +1323,6 @@ export const TINT = {
   greenGrass: [0.7, 0.85, 0.6],
 } as const;
 
-/** Squared distance from a point to a segment, on the ground plane. */
-function segDist2(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const ll = dx * dx + dz * dz;
-  const t = ll > 1e-9 ? THREE.MathUtils.clamp(((px - ax) * dx + (pz - az) * dz) / ll, 0, 1) : 0;
-  return (px - ax - dx * t) ** 2 + (pz - az - dz * t) ** 2;
-}
-
-/** Takes plants (by "x,z") out of a cell: its models and its impostors. */
-function strip(c: CellData, gone: Set<string>): void {
-  for (const k of Object.keys(c.near)) {
-    const src = c.near[k];
-    const keep: number[] = [];
-    for (let o = 0; o < src.length; o += NEAR_STRIDE) if (!gone.has(`${src[o + 12]},${src[o + 14]}`)) for (let e = 0; e < NEAR_STRIDE; e++) keep.push(src[o + e]);
-    if (keep.length !== src.length) c.near[k] = new Float32Array(keep);
-  }
-  const imp: number[] = [];
-  for (let o = 0; o < c.imp.length; o += IMP_STRIDE) if (!gone.has(`${c.imp[o]},${c.imp[o + 2]}`)) for (let e = 0; e < IMP_STRIDE; e++) imp.push(c.imp[o + e]);
-  if (imp.length !== c.imp.length) c.imp = new Float32Array(imp);
-}
-
 /** Fast integer cache key for cell coordinates in [-2048, 2047]. */
 const cellKey = (cx: number, cz: number): number => (cx + 2048) * 4096 + (cz + 2048);
 
@@ -1391,6 +1345,9 @@ export class Vegetation {
   private readonly cache = new Map<number, CellData>();
   private readonly uniforms: Record<string, THREE.IUniform>;
   private readonly lastEye = new THREE.Vector3(Infinity, 0, 0);
+  private readonly lastShadeEye = new THREE.Vector3(Infinity, 0, 0);
+  private lastShadeLod = -1;
+  private readonly _clearColor = new THREE.Color();
   private readonly prevEye = new THREE.Vector3(Infinity, 0, 0);
   private readonly lastDir = new THREE.Vector3();
   private lastFov = 0;
@@ -1419,14 +1376,9 @@ export class Vegetation {
   private readonly _dir = new THREE.Vector3();
   /** The garden's plants by the cell they stand in, merged into it when it's planted. */
   private readonly gardenCells = new Map<number, { near: Record<string, number[]>; imp: number[]; grass: number[]; minY: number; maxY: number }>();
-  /** Garden plants ("x,z") stand on the house's decks: felled, they fall no lower than this. */
-  private readonly gardenFloor = new Map<string, number>();
-  /** What the unibeam has taken, per cell ("x,z" of each plant), so a cell planted again stays cut. */
-  private readonly cuts = new Map<number, Set<string>>();
-  /** Something was cut: rebuild the lists next frame. */
+  /** LOD changed: rebuild the lists next frame. */
   private dirty = false;
   private lastTime = 0;
-  readonly felling: Felling;
   /** Leaf cards over a close build: (mesh, its cards), drawn from the mesh's own instances. */
   private readonly cards: [THREE.InstancedMesh, THREE.InstancedMesh][] = [];
   private cardMesh!: (owner: THREE.InstancedMesh, cards: THREE.BufferGeometry | null, fadeEnd: number) => void;
@@ -1566,7 +1518,8 @@ export class Vegetation {
       m.count = 0;
       m.frustumCulled = false;
       m.castShadow = false;
-      m.receiveShadow = !this.touch;
+      // Alpha-tested leaf cards skip 9-tap PCF shadow lookups (suit shadow box is ±6 m on ground)
+      m.receiveShadow = false;
       m.matrixAutoUpdate = false;
       // After the shells, so depth rejects the halves of the cards inside them
       m.renderOrder = 1;
@@ -1575,7 +1528,7 @@ export class Vegetation {
     };
     for (const k of this.kinds) this.cardMesh(this.close[k], hiBuild[k].cards, this.species[k].hiRange);
     this.tuft = make(lo.bush, CAP.tuft, tuftMat, false);
-    this.tuftHi = make(hiBuild.bush.model, CAP.tuftHi, tuftMat, !this.touch);
+    this.tuftHi = make(hiBuild.bush.model, CAP.tuftHi, tuftMat, false);
     this.cardMesh(this.tuftHi, hiBuild.bush.cards, TUFT_HI);
     this.grass = make(grassGeometry(), CAP.grass, tuftMat, false);
 
@@ -1631,26 +1584,6 @@ export class Vegetation {
       mark(this.tuftHi, lo.bush);
     }
 
-    // Felled trees: both sides drawn (the cut's inside shows), clipped at the cut
-    const fellMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
-    fellMat.envMapIntensity = 0.7;
-    fellMat.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, this.uniforms);
-      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\n${FELL_VERT_PARS}`).replace('#include <begin_vertex>', FELL_VERT_BEGIN);
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FELL_FRAG_PARS}`)
-        .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n  if (vCut.x < 0.0) discard;')
-        .replace('#include <color_fragment>', FELL_COLOR_GLSL)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance += vec3(5.0, 1.6, 0.35) * vCut.z * fellRim * fellRim;')
-        .replace('#include <aomap_fragment>', SHADE_GLSL)
-        .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyHaze(gl_FragColor.rgb, cameraPosition, vInstWorld, vegBake.r);');
-    };
-    fellMat.customProgramCacheKey = () => 'vegetation-felled';
-    this.felling = new Felling(field, fellMat);
-    // (felled trees keep the leaf-triangle build: no cards to fall with them)
-    for (const k of this.kinds) this.felling.register(k, this.species[k].build('hi'));
-    this.group.add(this.felling.group);
-
     // Impostors
     const geo = new THREE.InstancedBufferGeometry();
     const quad = new THREE.PlaneGeometry(1, 1);
@@ -1705,6 +1638,11 @@ export class Vegetation {
           float faceDirection = 1.0;`,
         )
         .replace('#include <normal_fragment_maps>', '')
+        // Far impostors sit >= 330 m away (beyond all dynamic point light ranges): skip point-light loop
+        .replace(
+          '#include <lights_fragment_begin>',
+          THREE.ShaderChunk.lights_fragment_begin.replace('#if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )', '#if 0'),
+        )
         .replace('#include <aomap_fragment>', SHADE_GLSL)
         .replace('#include <fog_fragment>', 'gl_FragColor.rgb = applyHaze(gl_FragColor.rgb, cameraPosition, vInstWorld, vegBake.r);');
     };
@@ -1745,7 +1683,6 @@ export class Vegetation {
       if (ki < 0) continue;
       g.imp.push(p.x, p.y, p.z, k, w, ki, t[0] * v, t[1] * v, t[2] * v);
       g.maxY = Math.max(g.maxY, p.y + 14 * k);
-      this.gardenFloor.set(`${p.x},${p.z}`, p.y - 0.3);
     }
   }
 
@@ -1851,8 +1788,6 @@ export class Vegetation {
       cx,
       cz,
     };
-    const gone = this.cuts.get(key);
-    if (gone) strip(data, gone);
     this.cache.set(key, data);
     if (this.cache.size > this.maxCache) {
       // Forget the oldest cells
@@ -1904,56 +1839,6 @@ export class Vegetation {
   }
 
   /**
-   * The unibeam's line (from `from` along unit `dir`, `reach` m, `radius`
-   * m thick) through the cover and the garden: trees it crosses are cut
-   * through where it meets the stem and fall away from the suit, brush
-   * burns off. Only cells already planted can hold anything it hits.
-   */
-  cut(from: THREE.Vector3, dir: THREE.Vector3, reach: number, radius: number): void {
-    const ex = from.x + dir.x * reach;
-    const ez = from.z + dir.z * reach;
-    // Far enough off the line that nothing standing there can reach it
-    const pad = radius + 8;
-    const near = (x: number, z: number, r: number) => segDist2(x, z, from.x, from.z, ex, ez) < r * r;
-    const tint = new THREE.Color();
-    const take = (kind: string, src: Float32Array, o: number): boolean => {
-      if (!near(src[o + 12], src[o + 14], pad * Math.max(1, Math.hypot(src[o + 4], src[o + 5], src[o + 6])))) return false;
-      _m.fromArray(src, o);
-      const y = this.felling.strike(kind, _m, from, dir, reach, radius);
-      if (y < 0) return false;
-      // (the garden, laid on the house's decks, falls no lower than it stood)
-      this.felling.fell(kind, _m, tint.fromArray(src, o + 16), y, from, this.gardenFloor.get(`${src[o + 12]},${src[o + 14]}`));
-      return true;
-    };
-    const x0 = Math.floor((Math.min(from.x, ex) - pad) / CELL);
-    const x1 = Math.floor((Math.max(from.x, ex) + pad) / CELL);
-    const z0 = Math.floor((Math.min(from.z, ez) - pad) / CELL);
-    const z1 = Math.floor((Math.max(from.z, ez) + pad) / CELL);
-    for (let cz = z0; cz <= z1; cz++) {
-      for (let cx = x0; cx <= x1; cx++) {
-        const key = cellKey(cx, cz);
-        const c = this.cache.get(key);
-        if (!c || !near(c.x, c.z, CELL * Math.SQRT1_2 + pad)) continue;
-        let gone: Set<string> | null = null;
-        for (const k of this.kinds) {
-          const src = c.near[k];
-          for (let o = 0; o < src.length; o += NEAR_STRIDE) {
-            if (!take(k, src, o)) continue;
-            gone ??= new Set();
-            gone.add(`${src[o + 12]},${src[o + 14]}`);
-          }
-        }
-        if (!gone) continue;
-        const all = this.cuts.get(key) ?? new Set<string>();
-        for (const g of gone) all.add(g);
-        this.cuts.set(key, all);
-        strip(c, gone);
-        this.dirty = true;
-      }
-    }
-  }
-
-  /**
    * Scales vegetation LOD/draw ranges and triggers a rebuild.
    * Below 0.8 skips leaf cards and high-detail brush tufts; below 0.75 skips the plant shade pass.
    */
@@ -2002,8 +1887,6 @@ export class Vegetation {
     const eye = camera.position;
     this.lastCamera = camera;
     const rawDt = time - this.lastTime;
-    const dt = THREE.MathUtils.clamp(rawDt, 0, 0.1);
-    this.felling.update(dt);
     if (rawDt > 1e-4 && this.prevEye.x !== Infinity) {
       const instSpeed = eye.distanceTo(this.prevEye) / rawDt;
       if (instSpeed < 2000) this.smoothSpeed += (instSpeed - this.smoothSpeed) * Math.min(1, rawDt * 4);
@@ -2083,20 +1966,59 @@ export class Vegetation {
     const centre = _p;
     const copyNear = (mesh: THREE.InstancedMesh, src: Float32Array, at: number, cap: number): number => {
       const n = Math.min(cap - at, src.length / NEAR_STRIDE);
+      if (n <= 0) return 0;
       const m = mesh.instanceMatrix.array as Float32Array;
       const c = mesh.instanceColor!.array as Float32Array;
       for (let i = 0; i < n; i++) {
         const o = i * NEAR_STRIDE;
-        m.set(src.subarray(o, o + 16), (at + i) * 16);
-        c[(at + i) * 3] = src[o + 16];
-        c[(at + i) * 3 + 1] = src[o + 17];
-        c[(at + i) * 3 + 2] = src[o + 18];
+        const mo = (at + i) * 16;
+        m[mo] = src[o];
+        m[mo + 1] = src[o + 1];
+        m[mo + 2] = src[o + 2];
+        m[mo + 3] = src[o + 3];
+        m[mo + 4] = src[o + 4];
+        m[mo + 5] = src[o + 5];
+        m[mo + 6] = src[o + 6];
+        m[mo + 7] = src[o + 7];
+        m[mo + 8] = src[o + 8];
+        m[mo + 9] = src[o + 9];
+        m[mo + 10] = src[o + 10];
+        m[mo + 11] = src[o + 11];
+        m[mo + 12] = src[o + 12];
+        m[mo + 13] = src[o + 13];
+        m[mo + 14] = src[o + 14];
+        m[mo + 15] = src[o + 15];
+        const co = (at + i) * 3;
+        c[co] = src[o + 16];
+        c[co + 1] = src[o + 17];
+        c[co + 2] = src[o + 18];
       }
-      return Math.max(0, n);
+      return n;
     };
     const put = (mesh: THREE.InstancedMesh, src: Float32Array, o: number, at: number) => {
-      (mesh.instanceMatrix.array as Float32Array).set(src.subarray(o, o + 16), at * 16);
-      (mesh.instanceColor!.array as Float32Array).set(src.subarray(o + 16, o + 19), at * 3);
+      const m = mesh.instanceMatrix.array as Float32Array;
+      const mo = at * 16;
+      m[mo] = src[o];
+      m[mo + 1] = src[o + 1];
+      m[mo + 2] = src[o + 2];
+      m[mo + 3] = src[o + 3];
+      m[mo + 4] = src[o + 4];
+      m[mo + 5] = src[o + 5];
+      m[mo + 6] = src[o + 6];
+      m[mo + 7] = src[o + 7];
+      m[mo + 8] = src[o + 8];
+      m[mo + 9] = src[o + 9];
+      m[mo + 10] = src[o + 10];
+      m[mo + 11] = src[o + 11];
+      m[mo + 12] = src[o + 12];
+      m[mo + 13] = src[o + 13];
+      m[mo + 14] = src[o + 14];
+      m[mo + 15] = src[o + 15];
+      const c = mesh.instanceColor!.array as Float32Array;
+      const co = at * 3;
+      c[co] = src[o + 16];
+      c[co + 1] = src[o + 17];
+      c[co + 2] = src[o + 18];
     };
     const copyImp = (src: Float32Array, o: number, w: number) => {
       impA[w * 4] = src[o];
@@ -2290,8 +2212,15 @@ export class Vegetation {
       cards.count = cCount;
       cards.visible = cCount > 0;
     }
-    if (alt <= 300 && this.lodScale >= 0.75) this.drawShade(eye);
-    else this.clearShade();
+    if (alt <= 300 && this.lodScale >= 0.75) {
+      // Skip 2048² shade map + 12-level mipmap regen on camera-turn-only rebuilds
+      const shadeMove2 = this.moveThresh * this.moveThresh * 0.5;
+      if (!this.shadeActive || eye.distanceToSquared(this.lastShadeEye) > shadeMove2 || this.lodScale !== this.lastShadeLod) {
+        this.drawShade(eye);
+      }
+    } else {
+      this.clearShade();
+    }
     this.imp.geometry.instanceCount = impN;
     this.imp.visible = this.hasAtlas && impN > 0;
     upload(this.impA, impN);
@@ -2312,14 +2241,19 @@ export class Vegetation {
   private drawShade(eye: THREE.Vector3): void {
     const r = this.renderer;
     if (!r || !this.shadeRt) return;
+    this.lastShadeEye.copy(eye);
+    this.lastShadeLod = this.lodScale;
     const span = Math.max(SHADE_SPAN, 2 * (this.lodFar + 28));
     // Centred on a whole texel: the map doesn't swim as the eye moves
     const texel = span / this.shadeRes;
     this.shade.box.set(Math.round(eye.x / texel) * texel, Math.round(eye.z / texel) * texel, 1 / span, 0);
     this.shadeActive = true;
-    for (const [owner, m] of this.shadeMarks) m.count = owner.count;
+    for (const [owner, m] of this.shadeMarks) {
+      m.count = owner.count;
+      m.visible = owner.count > 0;
+    }
     const prevTarget = r.getRenderTarget();
-    const prevClear = r.getClearColor(new THREE.Color());
+    const prevClear = r.getClearColor(this._clearColor);
     const prevAlpha = r.getClearAlpha();
     const prevAutoClear = r.autoClear;
     r.autoClear = false;

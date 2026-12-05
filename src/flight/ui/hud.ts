@@ -90,8 +90,6 @@ function houseTone(hp: number): string {
   return hp < 0.3 ? RED : hp < 0.6 ? AMBER : CYAN;
 }
 const JARVIS_TAG = 'J.A.R.V.I.S.  ';
-/** The holographic bloom round the linework (a CSS filter on the canvas, composited on the GPU). */
-const GLOW = 'drop-shadow(0 0 4px rgba(90, 215, 255, 0.42))';
 /** Boot: when each panel comes up after the HUD does (s), and how long it takes. */
 const BOOT = { visor: 0, reticle: 0.1, ladder: 0.25, heading: 0.35, tapes: 0.45, status: 0.6, weapons: 0.72, radar: 0.85, suit: 1.0, fps: 0.95 } as const;
 const BOOT_RISE = 0.35;
@@ -110,6 +108,9 @@ const flick = (t: number, seed: number) => {
 interface Line {
   text: string;
   t: number;
+  wrapKey?: string;
+  wrapRows?: string[];
+  wrapWidth?: number;
 }
 
 /** A SPLASH stamped where a hostile died (`streak`: its place in a run of quick kills). */
@@ -360,12 +361,41 @@ export class Hud {
   private fpsShown = 0;
   private msShown = 0;
   private lowShown = 0;
+  /** Cached ground surface height under the suit for the current draw() frame. */
+  private frameSurface = 0;
+  /** Current sway translation in CSS px (replaces ctx.getTransform() in glareAt). */
+  private glareOx = 0;
+  private glareOy = 0;
+  /** Cached measureText widths keyed by font + text, cleared on resize / textScale change. */
+  private readonly widthCache = new Map<string, number>();
+  private widthCacheScale = 1;
+  /** Reused maps for drawTargets() to avoid per-frame Map allocations. */
+  private readonly lockedMap = new Map<number, number>();
+  private readonly atOrderMap = new Map<number, number>();
+  /** Offscreen cached radar base (disc + rings + 36 bezel ticks) & sweep wedge. */
+  private radarBaseCanvas: HTMLCanvasElement | null = null;
+  private radarSweepCanvas: HTMLCanvasElement | null = null;
+  private radarCacheKey = '';
+  private radarCachePad = 0;
+  /** Event-driven gamepad connection flag (avoids per-frame navigator.getGamepads IPC). */
+  private gamepadConnected = false;
 
   constructor(private readonly canvas: HTMLCanvasElement, opts: { maxDpr?: number } = {}) {
     this.maxDpr = opts.maxDpr ?? 2;
     this.ctx = canvas.getContext('2d')!;
     Object.assign(canvas.style, { position: 'fixed', left: '0', top: '0', pointerEvents: 'none', zIndex: '2' });
     this.glow = true;
+    if (typeof window !== 'undefined') {
+      const checkPad = () => {
+        const pads = navigator.getGamepads?.() ?? [];
+        let any = false;
+        for (let i = 0; i < pads.length; i++) if (pads[i]?.connected) { any = true; break; }
+        this.gamepadConnected = any;
+      };
+      checkPad();
+      window.addEventListener('gamepadconnected', () => { this.gamepadConnected = true; });
+      window.addEventListener('gamepaddisconnected', checkPad);
+    }
     this.resize(window.innerWidth, window.innerHeight);
     // The canvas only draws in a web font once it's loaded, and only asks
     // for the glyph ranges the page's own text has used: load both faces'
@@ -378,9 +408,9 @@ export class Hud {
     }
   }
 
-  /** The holographic bloom (off on the low preset). */
-  set glow(on: boolean) {
-    this.canvas.style.filter = on ? GLOW : 'none';
+  /** Holographic bloom flag (full-canvas CSS drop-shadow omitted to avoid per-frame 4K compositor blur). */
+  set glow(_on: boolean) {
+    this.canvas.style.filter = 'none';
   }
 
   /** The sim's events the HUD answers (wired by the app). */
@@ -555,6 +585,8 @@ export class Hud {
     this.h = h;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    this.widthCache.clear();
+    this.radarCacheKey = '';
   }
 
   say(text: string): void {
@@ -628,15 +660,18 @@ export class Hud {
     // Rebooting it flickers; lost, it fades back behind the card
     g.globalAlpha = this.alpha * (combat.lost ? Math.max(0.15, 0.5 - combat.lostT * 0.15) : combat.down > 0 ? 0.25 + 0.25 * Math.sin(this.time * 20) : 1);
     g.lineCap = 'round';
-    // A dark halo keeps the linework legible against a bright sky
-    g.shadowColor = 'rgba(0, 10, 20, 0.85)';
-    g.shadowBlur = this.shadow ? 5 : 0;
+    // Avoid global Skia/CoreGraphics shadowBlur on ~100 calls/frame; crisp halo is drawn in text()
+    g.shadowBlur = 0;
 
     const cx = this.w / 2;
     const cy = this.h / 2;
     const s = Math.max(this.minScale, Math.min(this.w, this.h) / 900);
+    // Sample ground height once for the whole HUD frame (used by visor fx, tapes & freefall)
+    this.frameSurface = ground.surface(m.pos.x, m.pos.z);
 
     this.updateSway(dt, cam, m, helmet, s);
+    this.glareOx = 0;
+    this.glareOy = 0;
     // A hit knocks the whole projection about
     g.save();
     const shake = this.shake * this.shake * 10 * s;
@@ -660,6 +695,8 @@ export class Hud {
     g.save();
     if (helmet) {
       g.translate(this.sway.x, this.sway.y);
+      this.glareOx = this.sway.x;
+      this.glareOy = this.sway.y;
       const visorPulse = Math.max(this.modePulse, combat.reactor.modePulse, combat.reactor.overchargePulse);
       this.panel('visor', 0, 0, () =>
         this.drawVisor(g, s, combat.weapons.variant === 'warmachine', combat.armor, combat.reactor.mode, combat.reactor.overchargeActive, visorPulse),
@@ -688,6 +725,8 @@ export class Hud {
     this.drawSummary(g, dt, s);
     this.drawAwards(g, s);
     if (this.showFps) this.panel('fps', 30 * s, 0, () => this.drawFps(g, s));
+    this.glareOx = 0;
+    this.glareOy = 0;
     g.restore();
     if (combat.lost) this.drawLost(g, combat, cx, cy, s);
     g.restore();
@@ -1212,40 +1251,52 @@ export class Hud {
    * panel or plate; a line that would run past it is set smaller to fit, so
    * it never crosses the border (the wide face, a long value, a big text size).
    */
+  private measureWidth(g: CanvasRenderingContext2D, fontSpec: string, str: string): number {
+    if (this.textScale !== this.widthCacheScale) {
+      this.widthCache.clear();
+      this.widthCacheScale = this.textScale;
+    }
+    const key = `${fontSpec}\0${str}`;
+    let w = this.widthCache.get(key);
+    if (w === undefined) {
+      w = g.measureText(str).width;
+      if (this.widthCache.size > 512) this.widthCache.clear();
+      this.widthCache.set(key, w);
+    }
+    return w;
+  }
+
   private text(g: CanvasRenderingContext2D, str: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'left', font = MONO, maxW?: number): void {
     size *= this.textScale;
     const weight = font === JARVIS ? 400 : 500;
-    g.font = `${weight} ${size}px ${font}`;
+    let fontSpec = `${weight} ${size}px ${font}`;
+    g.font = fontSpec;
     if (maxW !== undefined && maxW > 0) {
-      const w = g.measureText(str).width;
-      if (w > maxW) g.font = `${weight} ${(size * maxW) / w}px ${font}`;
+      const w = this.measureWidth(g, fontSpec, str);
+      if (w > maxW) {
+        fontSpec = `${weight} ${(size * maxW) / w}px ${font}`;
+        g.font = fontSpec;
+      }
     }
     g.fillStyle = color;
     g.textAlign = align;
     g.textBaseline = 'middle';
-    // Into the sun's glare: a heavier halo, doubled up when it's strong
-    const gl = this.shadow ? this.glareAt(x, y) : 0;
-    if (gl < 0.05) {
-      g.fillText(str, x, y);
-      return;
+    // Fast dark outline halo replaces per-call Skia shadowBlur (heavier into sun glare)
+    if (this.shadow) {
+      const gl = this.glareAt(x, y);
+      g.strokeStyle = gl > 0.05 ? `rgba(0, 8, 16, ${Math.min(0.95, 0.72 + 0.23 * gl)})` : 'rgba(0, 10, 20, 0.68)';
+      g.lineWidth = Math.max(1.5, size * (0.18 + 0.14 * gl));
+      g.lineJoin = 'round';
+      g.strokeText(str, x, y);
     }
-    const color0 = g.shadowColor;
-    const blur0 = g.shadowBlur;
-    g.shadowColor = 'rgba(0, 8, 16, 0.95)';
-    g.shadowBlur = 5 + 7 * gl;
     g.fillText(str, x, y);
-    if (gl > 0.35) g.fillText(str, x, y);
-    g.shadowColor = color0;
-    g.shadowBlur = blur0;
   }
 
   /** How hard the sun glares at a point on screen (0–1). */
   private glareAt(x: number, y: number): number {
     if (this.sun.z < 0.02) return 0;
-    const t = this.ctx.getTransform();
-    // (in screen space: the point may be drawn under a translate)
-    const px = (t.a * x + t.c * y + t.e) / this.dpr;
-    const py = (t.b * x + t.d * y + t.f) / this.dpr;
+    const px = x + this.glareOx;
+    const py = y + this.glareOy;
     const R = 0.42 * Math.max(this.w, this.h);
     const k = Math.max(0, 1 - Math.hypot(px - this.sun.x, py - this.sun.y) / R);
     return Math.min(1, this.sun.z) * k * k;
@@ -1354,7 +1405,7 @@ export class Hud {
     s: number,
   ): void {
     // 1. Update visor surface wetness (immersion, wetness, or low fast water skim)
-    const clearance = m.pos.y - m.hipHeight() - ground.surface(m.pos.x, m.pos.z);
+    const clearance = m.pos.y - m.hipHeight() - this.frameSurface;
     const skimming = ground.isWater(m.pos.x, m.pos.z) && clearance < 14 && m.speed > 18;
     const wetGoal = Math.min(1, Math.max(m.wetness, m.immersion > 0 ? 1 : 0, skimming ? 0.65 : 0));
     const wetRate = wetGoal > this.visorWet ? 6.0 : 0.22 + Math.min(0.6, m.speed / 280);
@@ -2227,7 +2278,7 @@ export class Hud {
     if (this.promptAlpha < 0.01) return;
     const active = this.promptState === 'active';
     const pad = this.pad;
-    const padConnected = [...(navigator.getGamepads?.() ?? [])].some((p) => p && p.connected);
+    const padConnected = this.gamepadConnected;
     const key = this.landKey === 'TAB' && padConnected ? 'TAB · D-PAD ▼' : this.landKey;
     let readout: string | undefined;
     if (active) {
@@ -2256,7 +2307,7 @@ export class Hud {
   private drawTakeoff(g: CanvasRenderingContext2D, dt: number, s: number): void {
     this.takeoffAlpha += ((this.takeoff ? 1 : 0) - this.takeoffAlpha) * (1 - Math.exp(-dt / (this.takeoff ? 0.12 : 0.25)));
     if (this.takeoffAlpha < 0.01) return;
-    const padConnected = [...(navigator.getGamepads?.() ?? [])].some((p) => p && p.connected);
+    const padConnected = this.gamepadConnected;
     this.keyPrompt(g, s, {
       key: padConnected ? 'E · Ⓐ' : 'E',
       title: 'TAKE OFF',
@@ -2276,7 +2327,7 @@ export class Hud {
     dt: number,
     m: FlightModel,
     c: Combat,
-    ground: GroundProbe,
+    _ground: GroundProbe,
     s: number,
   ): void {
     const pounding = m.poundTarget !== null;
@@ -2297,9 +2348,9 @@ export class Hud {
     if (active && !shown && this.freefallAlpha < 0.01) this.freefallW = 0;
     this.freefallAlpha += ((active ? 1 : 0) - this.freefallAlpha) * (1 - Math.exp(-dt / (active ? 0.12 : 0.22)));
     if (this.freefallAlpha < 0.01) return;
-    const ra = Math.max(0, m.pos.y - m.hipHeight() - ground.surface(m.pos.x, m.pos.z));
+    const ra = Math.max(0, m.pos.y - m.hipHeight() - this.frameSurface);
     const low = ra < 120 && m.vel.y < -25;
-    const padConnected = [...(navigator.getGamepads?.() ?? [])].some((p) => p && p.connected);
+    const padConnected = this.gamepadConnected;
     const key = padConnected ? 'E · Ⓐ' : 'E';
     let title = m.fallTuck > 0.35 ? 'FREE FALL · DIVE' : 'FREE FALL';
     let sub = low ? 'E TO CATCH · PULL UP' : c.poundLock ? 'E CATCH · Q POUND' : 'E CATCH · Q DIVE · 2×Q HOVER';
@@ -2617,7 +2668,7 @@ export class Hud {
     g.stroke();
   }
 
-  private drawTapes(g: CanvasRenderingContext2D, m: FlightModel, ground: GroundProbe, s: number): void {
+  private drawTapes(g: CanvasRenderingContext2D, m: FlightModel, _ground: GroundProbe, s: number): void {
     const cy = this.h / 2;
     const lx = this.w / 2 - 300 * s;
     const rx = this.w / 2 + 300 * s;
@@ -2659,7 +2710,7 @@ export class Hud {
     const room = 74 * s * ts;
     this.text(g, `M ${mach.toFixed(2)}`, lx - ox, y1, 11 * s, mach > 0.98 ? AMBER : CYAN, 'center', MONO, room);
     this.text(g, `G ${m.gLoad.toFixed(1)}`, lx - ox, y2, 11 * s, m.gLoad > 8 ? AMBER : CYAN_DIM, 'center', MONO, room);
-    const ra = m.pos.y - m.hipHeight() - ground.surface(m.pos.x, m.pos.z);
+    const ra = m.pos.y - m.hipHeight() - this.frameSurface;
     this.text(g, `R ${Math.max(0, Math.round(ra))}`, rx + ox, y1, 11 * s, ra < 50 ? AMBER : CYAN, 'center', MONO, room);
     const vs = m.vel.y;
     const vsColor = m.freefall > 0.35 ? (ra < 120 && vs < -25 ? RED : AMBER) : CYAN_DIM;
@@ -2757,12 +2808,14 @@ export class Hud {
 
   private drawTargets(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, _m: FlightModel, c: Combat, s: number): void {
     const W = c.weapons;
-    const locked = new Map<number, number>();
+    const locked = this.lockedMap;
+    locked.clear();
     W.locks.forEach((h, i) => locked.set(h.id, i + 1));
     // Forearm launcher: painted (or queued) targets in firing order, and
     // which arm takes each
     const atLocks = W.launcherLocks.length ? W.launcherLocks : W.launcherQueue;
-    const atOrder = new Map<number, number>();
+    const atOrder = this.atOrderMap;
+    atOrder.clear();
     atLocks.forEach((h, i) => {
       if (h) atOrder.set(h.id, i);
     });
@@ -3528,65 +3581,95 @@ export class Hud {
     row('HOUSE PARTY', hpText, hpColor, undefined, hpKey);
   }
 
+  private ensureRadarCache(R: number, s: number): void {
+    const key = `${Math.round(R * 10)}:${Math.round(this.dpr * 100)}`;
+    if (this.radarCacheKey === key && this.radarBaseCanvas && this.radarSweepCanvas) return;
+    this.radarCacheKey = key;
+    const pad = Math.ceil(R + 10 * s);
+    this.radarCachePad = pad;
+    const dim = Math.max(2, Math.round(pad * 2 * this.dpr));
+    // 1. Static base: glass disc, range rings, crosshairs, and 36 batched bezel ticks
+    const base = this.radarBaseCanvas ?? document.createElement('canvas');
+    base.width = base.height = dim;
+    this.radarBaseCanvas = base;
+    const bg = base.getContext('2d')!;
+    bg.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    bg.clearRect(0, 0, pad * 2, pad * 2);
+    const disc = bg.createRadialGradient(pad, pad, 0, pad, pad, R + 6 * s);
+    disc.addColorStop(0, 'rgba(2, 14, 24, 0.12)');
+    disc.addColorStop(1, GLASS);
+    bg.fillStyle = disc;
+    bg.beginPath();
+    bg.arc(pad, pad, R + 6 * s, 0, Math.PI * 2);
+    bg.fill();
+    bg.strokeStyle = CYAN_FAINT;
+    bg.lineWidth = 1;
+    for (const k of [1, 0.66, 0.33]) {
+      bg.beginPath();
+      bg.arc(pad, pad, R * k, 0, Math.PI * 2);
+      bg.stroke();
+    }
+    bg.beginPath();
+    bg.moveTo(pad - R, pad);
+    bg.lineTo(pad + R, pad);
+    bg.moveTo(pad, pad - R);
+    bg.lineTo(pad, pad + R);
+    bg.stroke();
+    bg.strokeStyle = CYAN_DIM;
+    bg.beginPath();
+    for (let i = 0; i < 36; i++) {
+      const a = (i * Math.PI) / 18;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const r1 = R + (i % 9 === 0 ? 7 : 4) * s;
+      bg.moveTo(pad + ca * (R + 2 * s), pad + sa * (R + 2 * s));
+      bg.lineTo(pad + ca * r1, pad + sa * r1);
+    }
+    bg.stroke();
+    // 2. Pre-baked conic sweep wedge + leading edge (rotated per frame via drawImage)
+    const sweep = this.radarSweepCanvas ?? document.createElement('canvas');
+    sweep.width = sweep.height = dim;
+    this.radarSweepCanvas = sweep;
+    const sg = sweep.getContext('2d')!;
+    sg.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    sg.clearRect(0, 0, pad * 2, pad * 2);
+    const grad = sg.createConicGradient?.(-0.9, pad, pad);
+    if (grad) {
+      grad.addColorStop(0, 'rgba(126,232,255,0)');
+      grad.addColorStop(0.142, 'rgba(126,232,255,0.22)');
+      grad.addColorStop(0.144, 'rgba(126,232,255,0)');
+      sg.fillStyle = grad;
+      sg.beginPath();
+      sg.arc(pad, pad, R, 0, Math.PI * 2);
+      sg.fill();
+    }
+    sg.strokeStyle = CYAN;
+    sg.lineWidth = 1;
+    sg.beginPath();
+    sg.moveTo(pad, pad);
+    sg.lineTo(pad + R, pad);
+    sg.stroke();
+  }
+
   private drawRadar(g: CanvasRenderingContext2D, cam: THREE.PerspectiveCamera, m: FlightModel, c: Combat, s: number): void {
     const R = 62 * s;
     const col = this.rightColumn(s);
     const x = col.right - col.width / 2;
     const y = 40 * s + R;
     const range = 7000;
-    // The scope's glass, its rings, and a bezel ticked every 10°
-    g.save();
-    g.shadowBlur = 0;
-    const disc = g.createRadialGradient(x, y, 0, x, y, R + 6 * s);
-    disc.addColorStop(0, 'rgba(2, 14, 24, 0.12)');
-    disc.addColorStop(1, GLASS);
-    g.fillStyle = disc;
-    g.beginPath();
-    g.arc(x, y, R + 6 * s, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
+    this.ensureRadarCache(R, s);
+    const pad = this.radarCachePad;
+    const SWEEP = 1.4;
+    const sw = (this.time * SWEEP) % (Math.PI * 2);
+    if (this.radarBaseCanvas) g.drawImage(this.radarBaseCanvas, x - pad, y - pad, pad * 2, pad * 2);
+    if (this.radarSweepCanvas) {
+      g.save();
+      g.translate(x, y);
+      g.rotate(sw);
+      g.drawImage(this.radarSweepCanvas, -pad, -pad, pad * 2, pad * 2);
+      g.restore();
+    }
     this.crisp(g, () => {
-      g.strokeStyle = CYAN_FAINT;
-      g.lineWidth = 1;
-      for (const k of [1, 0.66, 0.33]) {
-        g.beginPath();
-        g.arc(x, y, R * k, 0, Math.PI * 2);
-        g.stroke();
-      }
-      g.beginPath();
-      g.moveTo(x - R, y);
-      g.lineTo(x + R, y);
-      g.moveTo(x, y - R);
-      g.lineTo(x, y + R);
-      g.stroke();
-      g.strokeStyle = CYAN_DIM;
-      for (let i = 0; i < 36; i++) {
-        const a = (i * Math.PI) / 18;
-        const r1 = R + (i % 9 === 0 ? 7 : 4) * s;
-        g.beginPath();
-        g.moveTo(x + Math.cos(a) * (R + 2 * s), y + Math.sin(a) * (R + 2 * s));
-        g.lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
-        g.stroke();
-      }
-      // Sweep: a fading wedge behind a bright leading edge
-      const SWEEP = 1.4;
-      const sw = (this.time * SWEEP) % (Math.PI * 2);
-      const grad = g.createConicGradient?.(sw - 0.9, x, y);
-      if (grad) {
-        grad.addColorStop(0, 'rgba(126,232,255,0)');
-        grad.addColorStop(0.142, 'rgba(126,232,255,0.22)');
-        grad.addColorStop(0.144, 'rgba(126,232,255,0)');
-        g.fillStyle = grad;
-        g.beginPath();
-        g.arc(x, y, R, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.strokeStyle = CYAN;
-      g.lineWidth = 1;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x + Math.cos(sw) * R, y + Math.sin(sw) * R);
-      g.stroke();
       // How long since the sweep last passed a point (s): blips flare, then fade
       const swept = (px: number, py: number) => {
         const a = Math.atan2(py - y, px - x);
@@ -3711,7 +3794,8 @@ export class Hud {
     const inner = W - 2 * pad;
     const duel = this.duel;
     const run = c.wave >= 0;
-    const alive = c.hostiles.filter((h) => h.alive).length;
+    let alive = 0;
+    for (let i = 0; i < c.hostiles.length; i++) if (c.hostiles[i].alive) alive++;
     const due = c.autoWaveIn;
     const prompt = !duel && !alive && c.waveReady;
     const diff = c.difficulty ?? 'standard';
@@ -4045,9 +4129,19 @@ export class Hud {
       const age = this.time - l.t;
       if (age > 7) continue;
       const newest = i === this.lines.length - 1;
-      let rows = this.wrapLine(g, l.text, maxW);
+      const fontSpec = `500 ${size}px ${MONO}`;
+      g.font = fontSpec;
+      const wrapKey = `${fontSpec}:${Math.round(maxW)}`;
+      if (l.wrapKey !== wrapKey || !l.wrapRows) {
+        l.wrapKey = wrapKey;
+        l.wrapRows = this.wrapLine(g, l.text, maxW);
+        let maxRowW = 0;
+        for (const r of l.wrapRows) maxRowW = Math.max(maxRowW, this.measureWidth(g, fontSpec, r));
+        l.wrapWidth = maxRowW;
+      }
+      let rows = l.wrapRows;
       if (!newest && rows.length > rowsLeft) break;
-      rows = rows.slice(0, rowsLeft);
+      if (rows.length > rowsLeft) rows = rows.slice(0, rowsLeft);
       rowsLeft -= rows.length;
       const blockH = (rows.length - 1) * lh;
       // Bottom: the block grows upward from y; top: downward
@@ -4058,8 +4152,7 @@ export class Hud {
       if (newest) {
         // A strip of glass under the block (sized to the whole of it, so it
         // doesn't grow as it types), and a block cursor while it does
-        g.font = `500 ${size}px ${MONO}`;
-        const fw = Math.max(...rows.map((r) => g.measureText(r).width));
+        const fw = l.wrapWidth ?? 0;
         const left = x - fw / 2;
         g.save();
         g.shadowBlur = 0;
@@ -4080,7 +4173,7 @@ export class Hud {
           const typed = rows[r].slice(0, budget);
           const ry = y0 + r * lh;
           this.text(g, typed, left, ry, size, WHITE, 'left');
-          cursor = { x: left + g.measureText(typed).width, y: ry };
+          cursor = { x: left + this.measureWidth(g, fontSpec, typed), y: ry };
           budget -= rows[r].length + 1;
         }
         if (cursor && (shown < l.text.length || (age < 2.5 && Math.sin(this.time * 9) > 0))) {

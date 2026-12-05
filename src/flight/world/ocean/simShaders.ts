@@ -105,7 +105,8 @@ void main() {
 /**
  * Final assembly of one cascade into one of the three texture arrays:
  * 0 = displacement (Dx, h, Dz, jxz), 1 = derivatives (sx, sz, jxx, jzz),
- * 2 = slope moments (sx^2, sz^2, sx*sz) for LEAN mapping.
+ * 2 = slope moments (sx^2, sz^2, sx*sz, jxz) for LEAN mapping (packing jxz
+ * into .w lets SURFACE_FRAG skip sampling uDisp completely).
  */
 export const ASSEMBLE_FRAG = HEAD + /* glsl */ `
 uniform sampler2D uA;
@@ -120,7 +121,7 @@ void main() {
   vec4 b = texelFetch(uB, p, 0);
   if (uMode == 0) oColor = vec4(a.x, a.z, a.y, a.w);
   else if (uMode == 1) oColor = b;
-  else oColor = vec4(b.x * b.x, b.y * b.y, b.x * b.y, 0.0);
+  else oColor = vec4(b.x * b.x, b.y * b.y, b.x * b.y, a.w);
 }
 `;
 

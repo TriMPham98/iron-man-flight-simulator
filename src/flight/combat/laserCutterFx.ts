@@ -166,7 +166,10 @@ export class LaserCutterFx {
   private readonly flak: FlakRound[] = [];
 
   private readonly ribbon: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
-  private readonly light = new THREE.PointLight(0xff4030, 0, 24, 2);
+  /** Shared light parameters read by PlayerWeapons (avoids a dedicated permanent PointLight). */
+  readonly lightPos = new THREE.Vector3();
+  lightColor = 0xff4030;
+  lightIntensity = 0;
   private readonly _dir = new THREE.Vector3();
   private readonly _end = new THREE.Vector3();
   private readonly _v = new THREE.Vector3();
@@ -217,7 +220,7 @@ export class LaserCutterFx {
     this.ribbon.frustumCulled = false;
     this.ribbon.renderOrder = 8;
     this.ribbon.visible = false;
-    this.group.add(this.ribbon, this.light);
+    this.group.add(this.ribbon);
   }
 
   /** Switch between Iron Man's crimson wrist laser cutter and War Machine's flak sweep (a fan of cannon fire, no beam). */
@@ -226,11 +229,11 @@ export class LaserCutterFx {
     this.flak.length = 0;
     const u = this.ribbon.material.uniforms;
     if (this.isWarmachine) {
-      this.light.color.setHex(0xff9830);
+      this.lightColor = 0xff9830;
     } else {
       (u.uBladeCol.value as THREE.Vector3).set(1.0, 0.22, 0.12);
       (u.uHaloCol.value as THREE.Vector3).set(1.0, 0.08, 0.04);
-      this.light.color.setHex(0xff4030);
+      this.lightColor = 0xff4030;
     }
   }
 
@@ -272,7 +275,7 @@ export class LaserCutterFx {
     this.stepFlak(dt, particles, streaks);
     if (!this.active) {
       this.ribbon.visible = false;
-      this.light.intensity = 0;
+      this.lightIntensity = 0;
       return { slicedHostiles: 0, slicedMissiles: 0 };
     }
 
@@ -370,8 +373,8 @@ export class LaserCutterFx {
     (uniforms.uWidth.value as THREE.Vector2).set(0.16 * env, (0.28 + len * 0.001) * env);
     uniforms.uTime.value = this.time;
     uniforms.uPower.value = env * 1.15;
-    this.light.position.copy(this.beamFrom).addScaledVector(this.beamDir, 1.2);
-    this.light.intensity = 65 * env;
+    this.lightPos.copy(this.beamFrom).addScaledVector(this.beamDir, 1.2);
+    this.lightIntensity = 65 * env;
 
     // Add a bright streak core along the cut line for extra punch
     if (streaks && env > 0.05 && !this.isWarmachine) {
@@ -381,7 +384,7 @@ export class LaserCutterFx {
     if (curU >= 1) {
       this.active = false;
       this.ribbon.visible = false;
-      this.light.intensity = 0;
+      this.lightIntensity = 0;
     }
     return { slicedHostiles, slicedMissiles };
   }
@@ -436,7 +439,7 @@ export class LaserCutterFx {
     this.cooldown = 0;
     this.hitIds.clear();
     this.ribbon.visible = false;
-    this.light.intensity = 0;
+    this.lightIntensity = 0;
   }
 }
 

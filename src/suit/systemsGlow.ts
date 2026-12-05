@@ -339,12 +339,6 @@ export function packSystemsEmissiveMap(
   }
 }
 
-/** Per-material fitting FX: bind-height dissolve cut. */
-export interface FitFx {
-  /** Fragments above this bind-space height are cut away (99 = none). */
-  cutY: number;
-}
-
 /** Optional per-mode emissive tint & armor rim highlight overrides. */
 export interface SystemVisuals {
   reactorTint?: THREE.ColorRepresentation;
@@ -380,8 +374,6 @@ function defaultSystemVisuals(): ResolvedSystemVisuals {
 /**
  * Inject per-system uniforms so reactor / eyes / repulsors can ramp independently.
  * Powers live on material.userData so values set before first compile still apply.
- *
- * Also adds a height cut with a glowing front, used by the reset dissolve.
  */
 export function attachSystemsShader(
   material: THREE.MeshStandardMaterial,
@@ -393,39 +385,20 @@ export function attachSystemsShader(
     eyes: 0,
     repulsors: 0,
   } satisfies SystemPowers;
-  material.userData.fitFx = { cutY: 99 } satisfies FitFx;
   material.userData.systemVisuals = defaultSystemVisuals();
 
   material.onBeforeCompile = (shader) => {
     const p = material.userData.systemPowers as SystemPowers;
-    const fx = material.userData.fitFx as FitFx;
     const vis = (material.userData.systemVisuals as ResolvedSystemVisuals | undefined) ?? defaultSystemVisuals();
     shader.uniforms.uReactor = { value: p.reactor };
     shader.uniforms.uEyes = { value: p.eyes };
     shader.uniforms.uRepulsors = { value: p.repulsors };
-    shader.uniforms.uCutY = { value: fx.cutY };
     shader.uniforms.uReactorTint = { value: vis.reactorTint.clone() };
     shader.uniforms.uEyesTint = { value: vis.eyesTint.clone() };
     shader.uniforms.uRepulsorsTint = { value: vis.repulsorsTint.clone() };
     shader.uniforms.uRimColor = { value: vis.rimColor.clone() };
     shader.uniforms.uRimStrength = { value: vis.rimStrength };
     material.userData.shader = shader;
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        /* glsl */ `
-        #include <common>
-        varying float vBindY;
-        `,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        /* glsl */ `
-        #include <begin_vertex>
-        vBindY = position.y;
-        `,
-      );
 
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -435,20 +408,11 @@ export function attachSystemsShader(
         uniform float uReactor;
         uniform float uEyes;
         uniform float uRepulsors;
-        uniform float uCutY;
         uniform vec3 uReactorTint;
         uniform vec3 uEyesTint;
         uniform vec3 uRepulsorsTint;
         uniform vec3 uRimColor;
         uniform float uRimStrength;
-        varying float vBindY;
-        `,
-      )
-      .replace(
-        '#include <clipping_planes_fragment>',
-        /* glsl */ `
-        #include <clipping_planes_fragment>
-        if (vBindY > uCutY) discard;
         `,
       )
       .replace(
@@ -470,31 +434,15 @@ export function attachSystemsShader(
           float rim = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.5);
           totalEmissiveRadiance += uRimColor * rim * uRimStrength;
         }
-        // Dissolve front
-        float front = 1.0 - smoothstep(0.0, 0.03, uCutY - vBindY);
-        totalEmissiveRadiance += vec3(0.35, 0.85, 1.0) * front * step(uCutY, 50.0) * 2.5;
         `,
       );
   };
 
-  material.customProgramCacheKey = () => 'ironman-systems-glow-v4';
-}
-
-/** Set a material's dissolve height (before or after first compile). */
-export function setFitFx(material: THREE.Material, cutY: number): void {
-  const fx = material.userData.fitFx as FitFx | undefined;
-  if (!fx) return;
-  fx.cutY = cutY;
-  const shader = material.userData.shader as
-    | { uniforms: Record<string, { value: number }> }
-    | undefined;
-  if (shader?.uniforms.uCutY) shader.uniforms.uCutY.value = cutY;
+  material.customProgramCacheKey = () => 'ironman-systems-glow-v5';
 }
 
 /**
- * Per-part material sharing maps and the compiled program with `base`, so
- * the dissolve can differ per part. Draw calls already differ per
- * mesh; a distinct material makes three re-upload uniforms per draw.
+ * Cloned glow material sharing maps and compiled program with `base`.
  */
 export function cloneGlowMaterial(base: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
   const m = base.clone();
@@ -510,12 +458,15 @@ export function applySystemUniforms(
 ): void {
   for (const { material, baseIntensity } of glowMaterials) {
     const scale = baseIntensity * POWER_EMISSIVE_BOOST * pulse;
-    const scaled: SystemPowers = {
-      reactor: powers.reactor * scale,
-      eyes: powers.eyes * scale,
-      repulsors: powers.repulsors * scale,
+    const sp = (material.userData.systemPowers as SystemPowers | undefined) ?? {
+      reactor: 0,
+      eyes: 0,
+      repulsors: 0,
     };
-    material.userData.systemPowers = scaled;
+    sp.reactor = powers.reactor * scale;
+    sp.eyes = powers.eyes * scale;
+    sp.repulsors = powers.repulsors * scale;
+    material.userData.systemPowers = sp;
 
     let vis = material.userData.systemVisuals as ResolvedSystemVisuals | undefined;
     if (!vis) {
@@ -549,9 +500,9 @@ export function applySystemUniforms(
         }
       | undefined;
     if (!shader?.uniforms) continue;
-    shader.uniforms.uReactor.value = scaled.reactor;
-    shader.uniforms.uEyes.value = scaled.eyes;
-    shader.uniforms.uRepulsors.value = scaled.repulsors;
+    shader.uniforms.uReactor.value = sp.reactor;
+    shader.uniforms.uEyes.value = sp.eyes;
+    shader.uniforms.uRepulsors.value = sp.repulsors;
     if (visuals) {
       shader.uniforms.uReactorTint?.value.copy(vis.reactorTint);
       shader.uniforms.uEyesTint?.value.copy(vis.eyesTint);

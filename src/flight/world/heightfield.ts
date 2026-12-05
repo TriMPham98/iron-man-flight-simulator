@@ -237,7 +237,7 @@ float terrainHeight(vec2 xz) {
 }
 // Surface normal from the baked base normals and the detail gradients:
 // three texture reads instead of two dozen
-vec3 terrainNormal(vec2 xz, float h, out float slopeDetail) {
+vec3 terrainNormal(vec2 xz, float h, out float slopeDetail, out vec4 bed) {
   vec3 nb = texture2D(uNormal, xz / uWorld + 0.5).xyz;
   vec2 g = -nb.xz / max(nb.y, 0.05);
   vec2 gd = texture2D(uDetailGrad, xz / uDetailSpan).rg + (0.45 / 0.37) * texture2D(uDetailGrad, xz / (uDetailSpan * 0.37) + 0.31).rg;
@@ -246,6 +246,7 @@ vec3 terrainNormal(vec2 xz, float h, out float slopeDetail) {
   g += gd * detailAmp(h) * graded;
   // The drive's cuts and embankments: d/dx of h·(1 − w) + w·H
   vec4 r = roadBed(xz);
+  bed = r;
   if (r.x > 0.0) {
     const float e = 0.5;
     vec4 rx = roadBed(xz + vec2(e, 0.0));

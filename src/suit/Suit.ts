@@ -16,7 +16,6 @@ import { applyPose, BIND_POSE, bindRig, type SuitPose, type SuitRig } from './ri
 import { FloorHatches, RigOverlay, SuitParticles } from './suitEffects';
 import {
   applySystemUniforms,
-  setFitFx,
   type SuitSystem,
   type SystemPowers,
   type SystemVisuals,
@@ -36,9 +35,10 @@ import { WeaponsFx, type WeaponTarget } from './weaponsFx';
 import { FIT_TASKS } from '../workshop/fittingProgram';
 import { FOOT_HATCH_RADIUS, ROOM_HEIGHT } from '../workshop/workshopEnvironment';
 
-const NO_CUT = 99;
 /** Stow clip planes parked out of reach (nothing clipped). */
 const NO_CLIP = 1e4;
+/** Cached palm measurements so flight Suit.create() avoids two 2K getImageData readbacks. */
+let cachedPalms: PalmEmitter[] | null = null;
 
 /**
  * The rigged Mark III: skinned seamless mesh, skinned suit-up pieces, the
@@ -100,6 +100,8 @@ export class Suit {
    * instead of passing through the slab. Parked out of reach otherwise
    * (the planes always exist, so turning them on never recompiles).
    */
+  private readonly pieceById = new Map<ArmorPieceId, ArmorPiece>();
+  private readonly pieceFrameScratch = new Map<ArmorPieceId, PieceFrame>();
   private readonly stowClip = [
     new THREE.Plane(new THREE.Vector3(0, 1, 0), NO_CLIP),
     new THREE.Plane(new THREE.Vector3(0, -1, 0), NO_CLIP),
@@ -151,7 +153,10 @@ export class Suit {
       ...split.rests.values(),
     ];
     for (const m of flapMeshes) suit.model.add(m);
-    for (const p of suit.pieces) ((p.mesh as THREE.Mesh).material as THREE.Material).clippingPlanes = suit.stowClip;
+    for (const p of suit.pieces) {
+      suit.pieceById.set(p.id, p);
+      ((p.mesh as THREE.Mesh).material as THREE.Material).clippingPlanes = suit.stowClip;
+    }
     // Interior shell: back faces only, pushed back in depth so where the
     // model has two layers back to back (one facing in, one out) the outer
     // face always wins and nothing flickers
@@ -211,7 +216,7 @@ export class Suit {
     suit.model.add(suit.hatches.group);
     suit.particles = new SuitParticles();
     suit.model.add(suit.particles.group);
-    suit.palms = measurePalms(suit.pieces);
+    suit.palms = cachedPalms ?? (cachedPalms = measurePalms(suit.pieces));
     suit.flightFx = new FlightFx(suit.palms);
     suit.model.add(suit.flightFx.group);
     suit.weapons = new WeaponsFx(suit.flaps);
@@ -230,7 +235,6 @@ export class Suit {
     this.stowClip[0].constant = NO_CLIP;
     this.stowClip[1].constant = NO_CLIP;
     this.setPose(frame.pose);
-    setFitFx(this.finalMesh.material as THREE.Material, NO_CUT);
 
     if (frame.final) {
       this.showFinal();
@@ -261,22 +265,23 @@ export class Suit {
    * Put every part where its fitting channels say: cradle, robot carry,
    * insertion, or seated. Mesh matrix = frame · dock⁻¹ (identity when home).
    */
-  private placePieces(pieceFrames: readonly PieceFrame[], cutY?: (id: ArmorPieceId) => number): void {
-    const byId = new Map(pieceFrames.map((p) => [p.id, p] as const));
+  private placePieces(pieceFrames: readonly PieceFrame[]): void {
+    const byId = this.pieceFrameScratch;
+    byId.clear();
+    for (let i = 0; i < pieceFrames.length; i++) byId.set(pieceFrames[i].id, pieceFrames[i]);
     for (const task of FIT_TASKS) {
       const lead = byId.get(task.pieces[0]);
       if (!lead) continue;
       this.kin.taskFrame(task, lead, this._tf);
       for (const id of task.pieces) {
         const pf = byId.get(id);
-        const piece = this.pieces.find((p) => p.id === id);
+        const piece = this.pieceById.get(id);
         if (!pf || !piece) continue;
         const frame = this.frames.get(id)!;
         this.kin.pieceFrame(task, this._tf, pf, frame);
         this.kin.meshMatrix(id, frame, piece.mesh.matrix);
         piece.mesh.matrixWorldNeedsUpdate = true;
         piece.mesh.visible = this.assemblyMode;
-        setFitFx((piece.mesh as THREE.Mesh).material as THREE.Material, cutY ? cutY(id) : NO_CUT);
       }
     }
   }
@@ -499,7 +504,6 @@ export class Suit {
       mesh.matrix.identity();
       mesh.matrixWorldNeedsUpdate = true;
       mesh.visible = !openPieces.has(piece.id);
-      setFitFx(mesh.material as THREE.Material, NO_CUT);
     }
     for (const [id, rest] of this.flapRests) rest.visible = openPieces.has(id);
     this.cavity.visible = openPieces.size > 0;
@@ -549,6 +553,11 @@ export class Suit {
     const targets = this.weapons.targets(f);
     for (const w of targets) w.at.applyMatrix4(this.model.matrixWorld);
     return targets;
+  }
+
+  /** Detach workshop-only point lights before adding the suit to the open-world flight scene. */
+  detachWorkshopLights(): void {
+    this.weapons.detachLight();
   }
 
   private endFlightCheck(): void {
@@ -673,7 +682,6 @@ export class Suit {
     this.showAssembly();
     this.clearFx();
     this.setPose(BIND_POSE);
-    setFitFx(this.finalMesh.material as THREE.Material, NO_CUT);
     this.hologram.visible = false;
     this.hologramMat.uniforms.uReveal.value = 0;
     this.hologramMat.uniforms.uClipBelow.value = -0.2;
@@ -796,8 +804,8 @@ export class Suit {
     this.applySystems();
   }
 
-  getSystemPowers(): SystemPowers {
-    return { ...this.powers };
+  getSystemPowers(): Readonly<SystemPowers> {
+    return this.powers;
   }
 
   getPower(): number {

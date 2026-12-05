@@ -166,33 +166,6 @@ export function createClipFromSound(
   });
 }
 
-export function createClipFromFileMeta(meta: {
-  soundId: string;
-  label: string;
-  file: string;
-  start: number;
-  sourceDuration: number;
-  lane?: number;
-}): TimelineClip {
-  const src = Math.max(0.05, meta.sourceDuration);
-  return clampCrop({
-    id: newClipId(),
-    soundId: meta.soundId,
-    label: meta.label,
-    file: meta.file,
-    start: Math.max(0, meta.start),
-    cropIn: 0,
-    cropOut: src,
-    sourceDuration: src,
-    lane: meta.lane ?? 0,
-    ...defaultGain(),
-  });
-}
-
-/**
- * Stable list of non-catalog sound ids present in clips (sorted).
- * Each gets a track after the catalog rows.
- */
 export function customSoundIds(clips: TimelineClip[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -209,11 +182,6 @@ export function customSoundIds(clips: TimelineClip[]): string[] {
 /** Default catalog track order (array index order in SOUNDS). */
 export function defaultCatalogOrder(): string[] {
   return SOUNDS.map((s) => s.id);
-}
-
-/** Fixed catalog track count (one row per library sample). */
-export function catalogTrackCount(): number {
-  return SOUNDS.length;
 }
 
 /**
@@ -411,10 +379,6 @@ export function loadTimeline(): TimelineClip[] {
 
 /** Active seed generation stamped into saves (module-level, set by init). */
 let activeChoreVersion: number | undefined;
-
-export function getActiveChoreVersion(): number | undefined {
-  return activeChoreVersion;
-}
 
 /**
  * Persist the full clip list (adds, moves, crops, deletes, clear).

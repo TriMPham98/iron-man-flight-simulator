@@ -39,12 +39,27 @@ vec3 hazeColor(vec3 rd, float lit) {
   float s = max(dot(rd, uSunDir), 0.0);
   // Its shadow only falls across the air between when the sun is ahead
   lit = mix(1.0, lit, smoothstep(0.0, 0.6, s));
-  // The same sky turned side-on to the sun: the air without the glow
-  vec2 side = normalize(vec2(-uSunDir.z, uSunDir.x)) * length(d.xz);
-  vec3 shade = min(sky, textureLod(uSkyCube, vec3(side.x, d.y, side.y), 4.0).rgb);
-  return mix(shade, sky, lit) + uSunColor * lit * (pow(s, 12.0) * 0.08 + pow(s, 3.0) * 0.015);
+  vec3 base = sky;
+  if (lit < 0.999 && s > 0.0) {
+    // The same sky turned side-on to the sun: the air without the glow
+    vec2 side = normalize(vec2(-uSunDir.z, uSunDir.x)) * length(d.xz);
+    vec3 shade = min(sky, textureLod(uSkyCube, vec3(side.x, d.y, side.y), 4.0).rgb);
+    base = mix(shade, sky, lit);
+  }
+  float s2 = s * s;
+  float s3 = s2 * s;
+  float s6 = s3 * s3;
+  return base + uSunColor * lit * (s6 * s6 * 0.08 + s3 * 0.015);
 }
-vec3 hazeColor(vec3 rd) { return hazeColor(rd, 1.0); }
+vec3 hazeColor(vec3 rd) {
+  vec3 d = normalize(vec3(rd.x, max(rd.y, 0.015), rd.z));
+  vec3 sky = textureLod(uSkyCube, d, 4.0).rgb;
+  float s = max(dot(rd, uSunDir), 0.0);
+  float s2 = s * s;
+  float s3 = s2 * s;
+  float s6 = s3 * s3;
+  return sky + uSunColor * (s6 * s6 * 0.08 + s3 * 0.015);
+}
 // Amount of air between the eye and a point (exponential height fog,
 // integrated analytically along the ray)
 float hazeAmount(vec3 ro, vec3 p) {
@@ -59,9 +74,14 @@ float hazeAmount(vec3 ro, vec3 p) {
 }
 vec3 applyHaze(vec3 col, vec3 ro, vec3 p, float lit) {
   float a = hazeAmount(ro, p);
+  if (a < 0.001) return col;
   return mix(col, hazeColor(normalize(p - ro), lit), a);
 }
-vec3 applyHaze(vec3 col, vec3 ro, vec3 p) { return applyHaze(col, ro, p, 1.0); }
+vec3 applyHaze(vec3 col, vec3 ro, vec3 p) {
+  float a = hazeAmount(ro, p);
+  if (a < 0.001) return col;
+  return mix(col, hazeColor(normalize(p - ro)), a);
+}
 `;
 
 /**

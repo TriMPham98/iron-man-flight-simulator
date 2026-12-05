@@ -36,7 +36,7 @@ interface ShockRing {
 }
 
 export interface SurfaceQuery {
-  surface(x: number, z: number): number;
+  surface(x: number, z: number, yHint?: number): number;
   isWater(x: number, z: number): boolean;
   /** Churn the water white (a disc swept a → b, radius, amount). */
   foam?(ax: number, az: number, bx: number, bz: number, radius: number, amount: number): void;
@@ -58,7 +58,7 @@ export class Explosions {
     private readonly ground: SurfaceQuery,
     private readonly events: EventBus,
   ) {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       const light = new THREE.PointLight(0xffa860, 0, 220, 1.8);
       this.lights.push({ light, t: 1, dur: 1, peak: 0 });
       this.group.add(light);
@@ -214,7 +214,7 @@ export class Explosions {
         P.emit(d.hot ? 'smoke' : 'darkSmoke', d.p, this._v.set(0, 0.5, 0), { scale: 0.35, life: 0.5 });
         if (d.hot) P.emit('ember', d.p, this._v.set(0, 0, 0), { scale: 1.6 });
       }
-      const surf = this.ground.surface(d.p.x, d.p.z);
+      const surf = this.ground.surface(d.p.x, d.p.z, d.p.y);
       if (d.p.y < surf || d.life <= 0) {
         if (d.p.y < surf + 1) P.burst(this.ground.isWater(d.p.x, d.p.z) ? 'spray' : 'dust', this._v.set(d.p.x, surf + 0.3, d.p.z), 4, 4, new THREE.Vector3(0, 1, 0), 0.8);
         this.debris.splice(i, 1);

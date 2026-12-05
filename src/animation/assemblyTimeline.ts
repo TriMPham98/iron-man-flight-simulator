@@ -28,29 +28,11 @@ export {
   sequenceGsapDuration,
 } from './sequenceClock';
 
-/** A plate currently mid-flight (between launch and lock). */
-export interface ActivePieceInfo {
-  id: string;
-  wave: string;
-  /** 0 at launch → 1 at lock */
-  localProgress: number;
-}
-
 export interface TimelineCallbacks {
   onStatus?: (text: string) => void;
   onProgress?: (t: number) => void;
   onComplete?: () => void;
   onWave?: (wave: string) => void;
-  /** Pieces whose travel tween is active at the current timeline time. */
-  onActivePieces?: (pieces: ActivePieceInfo[]) => void;
-}
-
-interface PieceMotionSpan {
-  id: string;
-  wave: string;
-  /** GSAP seconds: carry starts → clamp contact. */
-  start: number;
-  end: number;
 }
 
 /** Options for seek/resume when free-look should keep the live framing. */
@@ -220,35 +202,9 @@ export function createAssemblyTimeline(
   const assemblyEndTime = toGsap(plan.systemsOnlineAt);
   /** Pipeline wave starts (GSAP), in WAVE_ORDER. */
   const waveStartTimes = plan.waves.map((w) => toGsap(w.t));
-  const motionSpans: PieceMotionSpan[] = plan.fits.flatMap((f) =>
-    f.pieces.map((id) => ({
-      id,
-      wave: f.wave,
-      start: toGsap(f.lift),
-      end: toGsap(f.contact),
-    })),
-  );
-
   /** Integrity / UI progress 0–1 (hits 1 at systems online, not camera tail). */
   const assemblyProgressAt = (timeSec: number): number =>
     integrityProgressAtTime(timeSec, waveStartTimes, assemblyEndTime);
-
-  const reportActivePieces = (timeSec: number) => {
-    // Consumer is optional (viewer HUD no-ops it) — skip the O(N) scan + alloc.
-    if (!callbacks.onActivePieces) return;
-    const active: ActivePieceInfo[] = [];
-    for (const span of motionSpans) {
-      if (timeSec + 1e-6 < span.start || timeSec > span.end + 1e-6) continue;
-      const dur = Math.max(span.end - span.start, 1e-6);
-      active.push({
-        id: span.id,
-        wave: span.wave,
-        localProgress: THREE.MathUtils.clamp((timeSec - span.start) / dur, 0, 1),
-      });
-    }
-    active.sort((a, b) => b.localProgress - a.localProgress);
-    callbacks.onActivePieces(active);
-  };
 
   const applyCamera = (gsapT: number) => {
     // Free-look orbit (including mid-play takeover): never overwrite framing
@@ -285,13 +241,11 @@ export function createAssemblyTimeline(
         render(t);
         // Normalize to assembly end — not full timeline (camera pullback tail).
         callbacks.onProgress?.(assemblyProgressAt(t));
-        reportActivePieces(t);
       },
       onComplete: () => {
         playing = false;
         // SYSTEMS ONLINE already fired at assemblyEndTime (integrity 100%).
         callbacks.onProgress?.(1);
-        callbacks.onActivePieces?.([]);
         callbacks.onComplete?.();
       },
     });
@@ -347,7 +301,6 @@ export function createAssemblyTimeline(
     render(t);
 
     callbacks.onProgress?.(assemblyProgressAt(timeline.time()));
-    reportActivePieces(timeline.time());
   };
 
   const syncAfterSeek = (progress01: number) => {

@@ -209,10 +209,22 @@ export function createCycleScrubber(opts: CycleScrubberOptions): CycleScrubber {
     { passive: true },
   );
 
+  let wasShown = false;
+  let lastTimeText = '';
+  let lastAriaVal = '';
+  let lastAriaText = '';
+
   const update = () => {
     flush();
     const enabled = opts.isEnabled();
     const c = opts.getCycle();
+    const show = enabled && (dragging !== null || hovering || !c.playing || now() - lastWake < LINGER_SEC);
+    if (!show && !wasShown) return;
+    wasShown = show;
+    root.classList.toggle('is-visible', show);
+    root.classList.toggle('is-held', enabled && !c.playing);
+    if (!show) return;
+
     const p = c.phases;
     const sizes = `${p.assembly.toFixed(2)}|${p.flight.toFixed(2)}|${p.doff.toFixed(2)}`;
     if (sizes !== lastSizes) {
@@ -239,13 +251,21 @@ export function createCycleScrubber(opts: CycleScrubberOptions): CycleScrubber {
       phaseEl.textContent = labelOf(at.id);
       root.dataset.phase = at.id;
     }
-    timeEl.textContent = `${fmt(at.local)} / ${fmt(lens[at.id])}`;
-    track.setAttribute('aria-valuenow', String(Math.round((c.t / Math.max(1e-6, p.total)) * 100)));
-    track.setAttribute('aria-valuetext', `${labelOf(at.id)} ${fmt(at.local)}`);
-
-    const show = enabled && (dragging !== null || hovering || !c.playing || now() - lastWake < LINGER_SEC);
-    root.classList.toggle('is-visible', show);
-    root.classList.toggle('is-held', enabled && !c.playing);
+    const timeText = `${fmt(at.local)} / ${fmt(lens[at.id])}`;
+    if (timeText !== lastTimeText) {
+      lastTimeText = timeText;
+      timeEl.textContent = timeText;
+    }
+    const ariaVal = String(Math.round((c.t / Math.max(1e-6, p.total)) * 100));
+    if (ariaVal !== lastAriaVal) {
+      lastAriaVal = ariaVal;
+      track.setAttribute('aria-valuenow', ariaVal);
+    }
+    const ariaText = `${labelOf(at.id)} ${fmt(at.local)}`;
+    if (ariaText !== lastAriaText) {
+      lastAriaText = ariaText;
+      track.setAttribute('aria-valuetext', ariaText);
+    }
     if (playBtn) {
       const label = c.playing ? 'Hold' : 'Play';
       if (playBtn.getAttribute('aria-label') !== label) {

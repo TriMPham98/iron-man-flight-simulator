@@ -234,10 +234,22 @@ export class Missiles {
       body.count = nose.count = n;
       body.visible = nose.visible = n > 0;
       if (n > 0) {
+        body.instanceMatrix.clearUpdateRanges();
+        body.instanceMatrix.addUpdateRange(0, n * 16);
         body.instanceMatrix.needsUpdate = true;
+        nose.instanceMatrix.clearUpdateRanges();
+        nose.instanceMatrix.addUpdateRange(0, n * 16);
         nose.instanceMatrix.needsUpdate = true;
-        if (body.instanceColor) body.instanceColor.needsUpdate = true;
-        if (nose.instanceColor) nose.instanceColor.needsUpdate = true;
+        if (body.instanceColor) {
+          body.instanceColor.clearUpdateRanges();
+          body.instanceColor.addUpdateRange(0, n * 3);
+          body.instanceColor.needsUpdate = true;
+        }
+        if (nose.instanceColor) {
+          nose.instanceColor.clearUpdateRanges();
+          nose.instanceColor.addUpdateRange(0, n * 3);
+          nose.instanceColor.needsUpdate = true;
+        }
       }
     }
   }
@@ -377,19 +389,38 @@ export class Missiles {
     return isPlayer(m.target) && (!this.self || m.target === this.self);
   }
 
+  private readonly _threatsBuf: Missile[] = [];
+  private readonly _strikesBuf: Missile[] = [];
+  private readonly _inboundBuf: Missile[] = [];
+
   /** Enemy seekers currently chasing the player (for the warning). */
   threats(): Missile[] {
-    return this.live.filter((m) => m.team === 'enemy' && this.onSelf(m));
+    this._threatsBuf.length = 0;
+    for (let i = 0; i < this.live.length; i++) {
+      const m = this.live[i];
+      if (m.team === 'enemy' && this.onSelf(m)) this._threatsBuf.push(m);
+    }
+    return this._threatsBuf;
   }
 
   /** Enemy rounds on their way to the house. */
   strikes(): Missile[] {
-    return this.live.filter((m) => m.team === 'enemy' && m.onImpact !== null);
+    this._strikesBuf.length = 0;
+    for (let i = 0; i < this.live.length; i++) {
+      const m = this.live[i];
+      if (m.team === 'enemy' && m.onImpact !== null) this._strikesBuf.push(m);
+    }
+    return this._strikesBuf;
   }
 
   /** Enemy rounds in the air: seekers on the suit and strikes on the house. */
   inbound(): Missile[] {
-    return this.live.filter((m) => m.team === 'enemy' && (m.onImpact !== null || this.onSelf(m)));
+    this._inboundBuf.length = 0;
+    for (let i = 0; i < this.live.length; i++) {
+      const m = this.live[i];
+      if (m.team === 'enemy' && (m.onImpact !== null || this.onSelf(m))) this._inboundBuf.push(m);
+    }
+    return this._inboundBuf;
   }
 
   /** Burn a round out of the air: it goes off where it is and does nothing more. */
@@ -524,7 +555,7 @@ export class Missiles {
         m.target.eaten = true;
         boom = true;
       }
-      const surf = this.ground.surface(m.pos.x, m.pos.z);
+      const surf = this.ground.surface(m.pos.x, m.pos.z, m.pos.y);
       if (m.pos.y < surf + 0.3) boom = true;
       if (m.aimPoint && !m.target && m.pos.distanceToSquared(m.aimPoint) < 9) boom = true;
       m.life -= dt;

@@ -388,6 +388,28 @@ export class Combat {
     return RESERVES + this.spec.reserves;
   }
 
+  /**
+   * Builds a tiny temporary group carrying every withHaze combat material variant
+   * (enemy vertex-colored PBR, double-sided wreckage, roof scorch decal) so boot
+   * warm-up compiles their GLSL programs and ANGLE/Metal PSOs before Wave 1 spawns.
+   */
+  createWarmGroup(): THREE.Group {
+    const g = new THREE.Group();
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3));
+    tri.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    tri.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3));
+    const enemyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.4 });
+    const wreckMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide });
+    const scorch = scorchMaterial();
+    const m1 = new THREE.Mesh(tri, enemyMat);
+    const m2 = new THREE.Mesh(tri, wreckMat);
+    const m3 = new THREE.Mesh(SCORCH_GEO, scorch);
+    g.add(m1, m2, m3);
+    hazeAll(g, this.hazeUniforms);
+    return g;
+  }
+
   /** One drone at a point, flying a heading (scripted encounters, the dreadnought's hangar). */
   spawnDrone(at: THREE.Vector3, heading: THREE.Vector3, type: DroneType = 'drone', scale?: EnemyScale): Drone {
     const d = new Drone(at, heading, type, scale);

@@ -397,13 +397,19 @@ class Pool {
       sr[o * 2 + 1] = this.rot[i];
     }
     this.geo.instanceCount = n;
-    // (only the live ones: the whole pool is 5000 a side)
-    for (const attr of [this.iPos, this.iColor, this.iSizeRot]) {
-      attr.clearUpdateRanges();
-      attr.addUpdateRange(0, n * attr.itemSize);
-      attr.needsUpdate = true;
-    }
     this.mesh.visible = n > 0;
+    // (only upload live slots; skip completely when pool is empty)
+    if (n > 0) {
+      this.iPos.clearUpdateRanges();
+      this.iPos.addUpdateRange(0, n * 3);
+      this.iPos.needsUpdate = true;
+      this.iColor.clearUpdateRanges();
+      this.iColor.addUpdateRange(0, n * 4);
+      this.iColor.needsUpdate = true;
+      this.iSizeRot.clearUpdateRanges();
+      this.iSizeRot.addUpdateRange(0, n * 2);
+      this.iSizeRot.needsUpdate = true;
+    }
   }
 }
 

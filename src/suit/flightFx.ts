@@ -19,6 +19,8 @@ const SOLES: Array<{ bone: BoneName; at: Vec3 }> = [
   { bone: 'foot.L', at: [0.16, 0.0, 0.01] },
   { bone: 'foot.R', at: [-0.16, 0.0, 0.01] },
 ];
+const UNIT_Z = new THREE.Vector3(0, 0, 1);
+const NEG_Y = new THREE.Vector3(0, -1, 0);
 
 function glowTexture(): THREE.Texture {
   if (typeof document === 'undefined') return new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
@@ -210,13 +212,13 @@ export class FlightFx {
       // Face out of the palm: disc normal = palm normal carried by the hand
       this._m.multiplyMatrices(modelInv, rig.bones[p.bone].matrixWorld);
       this._n.set(p.normal[0], p.normal[1], p.normal[2]).transformDirection(this._m);
-      s.quaternion.copy(this._q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this._n));
+      s.quaternion.copy(this._q.setFromUnitVectors(UNIT_Z, this._n));
       s.position.addScaledVector(this._n, 0.012);
       s.scale.setScalar(0.07 + 0.22 * k + 0.1 * c);
       (s.material as THREE.MeshBasicMaterial).opacity = Math.min(1, glow * 1.4);
       if (!(k > 0.01)) return;
       // Thrust plume straight out of the palm (jet geometry runs along −Y)
-      this._q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this._n);
+      this._q.setFromUnitVectors(NEG_Y, this._n);
       const fl = flick(t, i * 3.1);
       for (const [m, w, len, op] of [
         [this.palmJets[i], 0.75, 0.36, 0.8],
@@ -275,7 +277,7 @@ export class FlightFx {
       // the suit's tilt instead of always pointing straight down
       this._m.multiplyMatrices(modelInv, rig.bones[p.bone].matrixWorld);
       this._n.set(0, -1, 0).transformDirection(this._m);
-      this._q.setFromUnitVectors(new THREE.Vector3(0, -1, 0), this._n);
+      this._q.setFromUnitVectors(NEG_Y, this._n);
       const fl = flick(t, 11 + i * 4.7);
       // Plume reaches the deck (model y 0) and splashes; capped when high
       const h = Math.max(0, nozzle.y);

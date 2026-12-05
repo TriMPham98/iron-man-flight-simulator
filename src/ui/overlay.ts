@@ -22,12 +22,6 @@ import {
   playHackerText,
 } from './hackerText';
 
-export interface DebugActivePiece {
-  id: string;
-  wave: string;
-  localProgress: number;
-}
-
 export interface OverlayHandles {
   /**
    * Boot progress target 0–1 (the bar eases toward it, so steps never jump)
@@ -49,14 +43,7 @@ export interface OverlayHandles {
   ) => void;
   /** Updates integrity strip under the status line. */
   setIntegrity: (text: string) => void;
-  setHintVisible: (v: boolean) => void;
-  /** Legacy no-op — R / S keys still work via bindInput. */
-  setReplayEnabled: (v: boolean) => void;
-  setSkipEnabled: (v: boolean) => void;
-  onReplay: (cb: () => void) => void;
-  onSkip: (cb: () => void) => void;
   updateClock: (elapsedSec: number) => void;
-  fadeTitle: (hide: boolean) => void;
   /** Whether director tools (audio timeline, reclass) are visible. */
   isDirectorMode: () => boolean;
   setDirectorMode: (enabled: boolean) => void;
@@ -65,12 +52,8 @@ export interface OverlayHandles {
   syncDirectorChrome: () => void;
   /** Assembly progress 0–1 → integrity bar + brand live glow. */
   setDebugProgress: (p: number) => void;
-  setDebugPaused: (paused: boolean) => void;
-  setDebugActivePieces: (pieces: DebugActivePiece[]) => void;
-  setDebugPickedPiece: (info: DebugPickedPiece | null) => void;
   /**
    * Full armor piece for reclass card (geometry measure). Pass null to clear.
-   * Prefer this over setDebugPickedPiece when a real shard is selected.
    */
   setReclassPick: (piece: ArmorPiece | null) => void;
   /** Target wave currently selected in the reclass panel. */
@@ -133,17 +116,6 @@ export interface OverlayHandles {
   setTelemetry: (line: string | null, opts?: { kind?: string }) => void;
   /** Hide the bottom ticker and clear its line. */
   clearTelemetry: () => void;
-}
-
-export interface DebugPickedPiece {
-  id: string;
-  wave: string;
-  /** Mesh name if different from id */
-  meshName?: string;
-  visible: boolean;
-  /** World rest position, rounded for display */
-  rest?: { x: number; y: number; z: number };
-  note?: string;
 }
 
 function el<T extends HTMLElement>(id: string): T {
@@ -1189,21 +1161,6 @@ export function createOverlay(): OverlayHandles {
         if (Number.isFinite(pct)) setProgressVisual(pct / 100);
       }
     },
-    setHintVisible: (_v: boolean) => {
-      /* bottom HUD removed — R / S keys still work */
-    },
-    setReplayEnabled: (_v: boolean) => {
-      /* use R */
-    },
-    setSkipEnabled: (_v: boolean) => {
-      /* use S */
-    },
-    onReplay: (_cb: () => void) => {
-      /* session wires R via bindInput */
-    },
-    onSkip: (_cb: () => void) => {
-      /* session wires S via bindInput */
-    },
     updateClock: (elapsedSec: number) => {
       const m = Math.floor(elapsedSec / 60);
       const s = elapsedSec % 60;
@@ -1214,9 +1171,6 @@ export function createOverlay(): OverlayHandles {
       if (text === lastClockText) return;
       lastClockText = text;
       clock.textContent = text;
-    },
-    fadeTitle: (_hide: boolean) => {
-      /* Title removed — JARVIS owns the top-center assembly brief */
     },
     isDirectorMode: () => directorMode,
     setDirectorMode: (enabled: boolean) => {
@@ -1233,15 +1187,6 @@ export function createOverlay(): OverlayHandles {
     },
     setDebugProgress: (p: number) => {
       setProgressVisual(p);
-    },
-    setDebugPaused: (_paused: boolean) => {
-      /* pause control lives on the audio timeline toolbar */
-    },
-    setDebugActivePieces: (_pieces: DebugActivePiece[]) => {
-      /* bottom MOVING readout removed */
-    },
-    setDebugPickedPiece: (_info: DebugPickedPiece | null) => {
-      /* bottom PICK readout removed — reclass panel still shows the target */
     },
     setReclassPick: (piece: ArmorPiece | null) => {
       reclassPick = piece;

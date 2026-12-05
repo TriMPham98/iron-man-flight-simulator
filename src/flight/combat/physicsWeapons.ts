@@ -42,9 +42,6 @@ export const ENEMY_ICING_ALT: Record<DroneType, number> = {
   armoredJammer: 8400,
 };
 
-/** Damage multiplier taken by a frozen aircraft (and max partial icing bonus). */
-export const ICING_FROZEN_VULN = 1.8;
-export const ICING_PARTIAL_VULN = 0.5;
 export const ICING_JARVIS_LINE = 'Icing problem solved on our end, sir — not so much on theirs.';
 
 const FROST_COLOR = new THREE.Color(0.84, 0.94, 1.0);
@@ -184,6 +181,8 @@ const FWD = new THREE.Vector3(0, 0, 1);
 export class PhysicsWeapons {
   readonly group = new THREE.Group();
   private readonly rings: ShockRing[] = [];
+  private readonly groundRingPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private readonly airRingPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
   private readonly prevSuitPos = new THREE.Vector3();
   private hasPrevPos = false;
   private readonly ramCooldown = new WeakMap<Drone, number>();
@@ -216,7 +215,8 @@ export class PhysicsWeapons {
     this.pendingShake = 0;
     for (const r of this.rings) {
       this.group.remove(r.mesh);
-      r.mat.dispose();
+      const pool = r.mesh.geometry === getGroundRingGeo() ? this.groundRingPool : this.airRingPool;
+      pool.push({ mesh: r.mesh, mat: r.mat });
     }
     this.rings.length = 0;
   }
@@ -672,39 +672,57 @@ export class PhysicsWeapons {
   // ── Shockwave Ring Visual Pool ─────────────────────────────────────────────
 
   private spawnGroundRing(at: THREE.Vector3, r0: number, r1: number, dur: number, color: number, peakOpacity: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: peakOpacity,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(getGroundRingGeo(), mat);
-    mesh.position.copy(at);
-    mesh.scale.setScalar(r0);
-    mesh.renderOrder = 6;
-    this.group.add(mesh);
-    this.rings.push({ mesh, mat, t: 0, dur, r0, r1, peakOpacity });
+    let entry = this.groundRingPool.pop();
+    if (!entry) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: peakOpacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(getGroundRingGeo(), mat);
+      mesh.renderOrder = 6;
+      this.group.add(mesh);
+      entry = { mesh, mat };
+    } else {
+      entry.mat.color.setHex(color);
+      entry.mat.opacity = peakOpacity;
+      entry.mesh.visible = true;
+      this.group.add(entry.mesh);
+    }
+    entry.mesh.position.copy(at);
+    entry.mesh.scale.setScalar(r0);
+    this.rings.push({ mesh: entry.mesh, mat: entry.mat, t: 0, dur, r0, r1, peakOpacity });
   }
 
   private spawnAirRing(at: THREE.Vector3, dir: THREE.Vector3, r0: number, r1: number, dur: number, color: number, peakOpacity: number): void {
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: peakOpacity,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(getAirRingGeo(), mat);
-    mesh.position.copy(at);
+    let entry = this.airRingPool.pop();
+    if (!entry) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: peakOpacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(getAirRingGeo(), mat);
+      mesh.renderOrder = 6;
+      this.group.add(mesh);
+      entry = { mesh, mat };
+    } else {
+      entry.mat.color.setHex(color);
+      entry.mat.opacity = peakOpacity;
+      entry.mesh.visible = true;
+      this.group.add(entry.mesh);
+    }
+    entry.mesh.position.copy(at);
     this._q.setFromUnitVectors(FWD, dir);
-    mesh.quaternion.copy(this._q);
-    mesh.scale.setScalar(r0);
-    mesh.renderOrder = 6;
-    this.group.add(mesh);
-    this.rings.push({ mesh, mat, t: 0, dur, r0, r1, peakOpacity });
+    entry.mesh.quaternion.copy(this._q);
+    entry.mesh.scale.setScalar(r0);
+    this.rings.push({ mesh: entry.mesh, mat: entry.mat, t: 0, dur, r0, r1, peakOpacity });
   }
 
   private updateRings(dt: number): void {
@@ -714,7 +732,8 @@ export class PhysicsWeapons {
       const u = r.t / r.dur;
       if (u >= 1) {
         this.group.remove(r.mesh);
-        r.mat.dispose();
+        const pool = r.mesh.geometry === getGroundRingGeo() ? this.groundRingPool : this.airRingPool;
+        pool.push({ mesh: r.mesh, mat: r.mat });
         this.rings.splice(i, 1);
         continue;
       }

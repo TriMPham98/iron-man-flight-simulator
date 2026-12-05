@@ -113,8 +113,22 @@ export class Streaks {
   }
 
   end(): void {
-    this.geo.instanceCount = this.n;
-    for (const at of [this.a, this.b, this.color, this.width]) at.needsUpdate = true;
-    this.mesh.visible = this.n > 0;
+    const n = this.n;
+    this.geo.instanceCount = n;
+    this.mesh.visible = n > 0;
+    if (n > 0) {
+      this.a.clearUpdateRanges();
+      this.a.addUpdateRange(0, n * 3);
+      this.a.needsUpdate = true;
+      this.b.clearUpdateRanges();
+      this.b.addUpdateRange(0, n * 3);
+      this.b.needsUpdate = true;
+      this.color.clearUpdateRanges();
+      this.color.addUpdateRange(0, n * 4);
+      this.color.needsUpdate = true;
+      this.width.clearUpdateRanges();
+      this.width.addUpdateRange(0, n * 2);
+      this.width.needsUpdate = true;
+    }
   }
 }

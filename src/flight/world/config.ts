@@ -14,7 +14,6 @@ export const DETAIL_RES = 256;
 export const DETAIL_SPAN = 192;
 /** Vertex spacing (m) of the finest terrain mesh, the one drawn underfoot. */
 export const TERRAIN_PITCH = 4;
-export const SEA_LEVEL = 0;
 
 /** Direction toward the sun (unit). Elevation ~7°. */
 export const SUN_DIR = new THREE.Vector3(-0.74, 0.122, 0.66).normalize();

@@ -1141,6 +1141,8 @@ export function buildHouse(field?: Heightfield, drive?: DrivePath): { group: THR
   const keep = (m: THREE.Mesh, parent: THREE.Object3D = houseGroup, receiveShadow = true) => {
     m.receiveShadow = receiveShadow;
     m.castShadow = false;
+    m.matrixAutoUpdate = false;
+    m.updateMatrix();
     parent.add(m);
     return m;
   };
@@ -1210,9 +1212,13 @@ export function buildHouse(field?: Heightfield, drive?: DrivePath): { group: THR
     }
   }
   if (pendingUpgrades.length > 0) {
+    // Pace meshoptimizer upgrades one batch per tick so WASM init never causes a multi-batch hitch
     void simplifierReady
-      .then(() => {
-        for (const run of pendingUpgrades) run();
+      .then(async () => {
+        for (const run of pendingUpgrades) {
+          run();
+          await new Promise<void>((r) => setTimeout(r, 0));
+        }
       })
       .catch(() => undefined);
   }
@@ -1226,7 +1232,8 @@ export function buildHouse(field?: Heightfield, drive?: DrivePath): { group: THR
   houseGroup.add(lod);
 
   keep(B.metal.build(M.metal));
-  keep(B.lit.build(M.lit));
+  // Interior lit shader zeroes out directDiffuse/directSpecular; glass is transparent: skip shadow-map taps
+  keep(B.lit.build(M.lit), houseGroup, false);
   const pool = keep(B.water.build(M.water));
   if (drive && field) keep(buildDrive(drive, field.uniforms, COURT, COURT_R, paving));
 
@@ -1234,9 +1241,9 @@ export function buildHouse(field?: Heightfield, drive?: DrivePath): { group: THR
   const fine = makeTierGroup();
   fine.name = 'house-detail-full';
   keep(B.metalFine.build(M.metal), fine);
-  keep(B.litFine.build(M.lit), fine);
+  keep(B.litFine.build(M.lit), fine, false);
   keep(B.outFine.build(M.concrete), fine);
-  const glass = keep(B.glass.build(M.glass), fine);
+  const glass = keep(B.glass.build(M.glass), fine, false);
   glass.renderOrder = 1;
   const detailLod = new THREE.LOD();
   detailLod.name = 'house-detail-lod';

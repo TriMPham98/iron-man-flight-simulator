@@ -42,9 +42,9 @@ export function createContactShadow(
   const res = opts.resolution ?? 512;
   const blur = opts.blur ?? 1.2;
   const blurPasses = opts.blurPasses ?? 2;
-  const rt = new THREE.WebGLRenderTarget(res, res);
+  const rt = new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, stencilBuffer: false });
   rt.texture.generateMipmaps = false;
-  const rtBlur = new THREE.WebGLRenderTarget(res, res);
+  const rtBlur = new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, stencilBuffer: false });
   rtBlur.texture.generateMipmaps = false;
 
   const plane = new THREE.PlaneGeometry(opts.size, opts.size).rotateX(Math.PI / 2);

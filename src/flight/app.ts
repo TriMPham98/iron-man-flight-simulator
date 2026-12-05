@@ -409,6 +409,10 @@ export class FlightApp {
       };
     };
 
+    // Pre-warm withHaze combat material variants (enemies, wrecks, scorch) so Wave 1 never stalls on GLSL compile
+    const combatWarm = this.game.combat.createWarmGroup();
+    this.scene.add(combatWarm);
+
     // Everything, including what is hidden now and shown later (boot jets,
     // flaps, weapons, sprites, and all THREE.LOD tiers): three only compiles visible objects
     await this.step('compile', async () => {
@@ -464,6 +468,11 @@ export class FlightApp {
       } finally {
         r.setRenderTarget(prev);
         restore();
+        this.scene.remove(combatWarm);
+        combatWarm.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.geometry && m.geometry !== (combatWarm.children[2] as THREE.Mesh | undefined)?.geometry) m.geometry.dispose();
+        });
       }
     });
     progress(0.91);
@@ -538,7 +547,7 @@ export class FlightApp {
     this.sunWorld.copy(camera.position).addScaledVector(SUN_DIR, 5000);
     const p = this.sunWorld.project(camera);
     const inView = p.z < 1 && Math.abs(p.x) < 1.25 && Math.abs(p.y) < 1.25 && camera.getWorldDirection(this.camDir).dot(SUN_DIR) > 0;
-    if (--this.sunCheck <= 0) {
+    if (inView && --this.sunCheck <= 0) {
       this.sunCheck = 6;
       this.sunBlocked = world.field.raycast(camera.position, SUN_DIR, 16000) > 0 ? 1 : 0;
     }

@@ -984,13 +984,19 @@ export function createWorkshopEnvironment(
   const holo = holoReactor();
   holo.position.y = 1.45;
   holoTable.add(holo);
-  const holoLight = new THREE.PointLight(0x5ad8ff, 2.2, 3.5, 2);
-  holoLight.position.y = 1.4;
-  holoTable.add(holoLight);
+  // Subtle emissive pool on the glass table instead of an extra scene-wide PointLight
+  const holoDisc = new THREE.Mesh(
+    keep(new THREE.CircleGeometry(0.68, 32)),
+    keep(new THREE.MeshBasicMaterial({ color: 0x5ad8ff, transparent: true, opacity: 0.14, blending: THREE.AdditiveBlending, depthWrite: false })),
+  );
+  holoDisc.rotation.x = -Math.PI / 2;
+  holoDisc.position.y = 0.896;
+  holoDisc.userData.dynamic = true;
+  holoTable.add(holoDisc);
   holoTable.position.set(3.7, 0, -3.3);
   group.add(holoTable);
+  // Mark only the rotating holo group dynamic so its static wireframe children merge into 1 draw
   holo.userData.dynamic = true;
-  holo.traverse((o) => (o.userData.dynamic = true));
 
   // ── Flight cases, tool chests, a gas bottle rack ──────────────────
   const crateGeo = keep(new THREE.BoxGeometry(1, 1, 1));
@@ -1128,7 +1134,7 @@ export function createWorkshopEnvironment(
       for (const m of animated) m.uniforms.uTime.value += dt;
       holo.rotation.y = clock * 0.6;
       holo.rotation.x = Math.sin(clock * 0.4) * 0.25;
-      holoLight.intensity = 2.0 + Math.sin(clock * 5.3) * 0.25;
+      (holoDisc.material as THREE.MeshBasicMaterial).opacity = 0.14 + Math.sin(clock * 5.3) * 0.025;
     },
     takeFeedSeen: () => {
       const seen = feedSeen;

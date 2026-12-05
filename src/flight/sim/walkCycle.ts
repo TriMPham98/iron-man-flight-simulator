@@ -43,8 +43,6 @@ const HIP = new THREE.Vector3(...boneSpec('thigh.L').head);
 const KNEE = new THREE.Vector3(...boneSpec('shin.L').head);
 const ANKLE = new THREE.Vector3(...boneSpec('foot.L').head);
 const TOE = new THREE.Vector3(...boneSpec('foot.L').tail);
-/** Ankle height over the sole. */
-export const ANKLE_H = ANKLE.y;
 const THIGH = KNEE.clone().sub(HIP);
 const SHIN = ANKLE.clone().sub(KNEE);
 const LEG_MAX = THIGH.length() + SHIN.length();

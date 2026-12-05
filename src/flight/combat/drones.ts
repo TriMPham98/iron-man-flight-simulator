@@ -657,7 +657,7 @@ export class Drone implements Hostile {
     }
     // Terrain avoidance: look ahead and pull up hard if low
     const ahead = _s0.copy(this.pos).addScaledVector(this.vel, 2.5);
-    const floor = Math.max(ground.surface(ahead.x, ahead.z), ground.surface(this.pos.x, this.pos.z), 0);
+    const floor = Math.max(ground.surface(ahead.x, ahead.z, ahead.y), ground.surface(this.pos.x, this.pos.z, this.pos.y), 0);
     // …judged from where the dive is taking it: the height it will lose
     // pulling out at its own g (a fast one needs a lot of sky, and one that
     // misjudged it used to fly into the sea and quietly vanish)

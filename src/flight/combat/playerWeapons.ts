@@ -366,7 +366,8 @@ export class PlayerWeapons {
   /** Each drum's port count turned (L, R) and how long since it began its last index (s). */
   private readonly drumPort: [number, number] = [0, 0];
   private readonly drumT: [number, number] = [1, 1];
-  private readonly flareLight = new THREE.PointLight(0xffd0a0, 0, 45, 2);
+  private readonly flareLightPos = new THREE.Vector3();
+  private flareLightIntensity = 0;
   private flarePopT = 1;
   private readonly flarePort = new THREE.Vector3();
   private launcherOut = 0;
@@ -408,7 +409,7 @@ export class PlayerWeapons {
     private readonly events: EventBus,
   ) {
     this.group.name = 'player-weapons';
-    this.group.add(this.beam.group, this.laserCutter.group, this.muzzleLight, this.impactLight, this.flareLight);
+    this.group.add(this.beam.group, this.laserCutter.group, this.muzzleLight, this.impactLight);
     this.events.on((e) => {
       if (e.kind === 'hitArmor' && this.reactor?.mode === 'SHIELDS') {
         this.shieldFlash = Math.min(1.5, this.shieldFlash + 0.85);
@@ -614,7 +615,23 @@ export class PlayerWeapons {
     const mk = Math.max(0, 1 - this.muzzleT / 0.08);
     const ik = Math.max(0, 1 - this.impactT / 0.18);
     const wpnLightBoost = this.reactor?.overchargeActive ? 1.55 : this.reactor?.mode === 'WEAPONS' ? 1.3 : 1;
-    this.muzzleLight.intensity = MUZZLE_LIGHT * mk * mk * wpnLightBoost;
+    const muzzleInt = MUZZLE_LIGHT * mk * mk * wpnLightBoost;
+    const cutterInt = this.laserCutter.lightIntensity;
+    if (cutterInt > muzzleInt && cutterInt > this.flareLightIntensity) {
+      this.muzzleLight.color.setHex(this.laserCutter.lightColor);
+      this.muzzleLight.distance = 24;
+      this.muzzleLight.position.copy(this.laserCutter.lightPos);
+      this.muzzleLight.intensity = cutterInt;
+    } else if (this.flareLightIntensity > muzzleInt) {
+      this.muzzleLight.color.setHex(0xffd0a0);
+      this.muzzleLight.distance = 45;
+      this.muzzleLight.position.copy(this.flareLightPos);
+      this.muzzleLight.intensity = this.flareLightIntensity;
+    } else {
+      this.muzzleLight.color.setHex(this.variant === 'warmachine' ? 0xffa848 : 0xa8d8ff);
+      this.muzzleLight.distance = 9;
+      this.muzzleLight.intensity = muzzleInt;
+    }
     this.impactLight.intensity = IMPACT_LIGHT * ik * ik * wpnLightBoost;
     A.flashL = Math.max(0, A.flashL - dt * 6);
     A.flashR = Math.max(0, A.flashR - dt * 6);
@@ -1208,8 +1225,8 @@ export class PlayerWeapons {
     }
     this.assist = best;
     this.minigunTarget = isWM ? (wmBest ?? (best && best.alive && best.pos.distanceTo(eye) <= wmRange ? best : null)) : null;
-    const hit = this.field.raycast(eye, aim, 3000);
     const zeroDist = best ? THREE.MathUtils.clamp(eye.distanceTo(this.leadPoint(best, this._w)), 40, 1500) : 1500;
+    const hit = eye.y > 1400 && aim.y >= 0 ? -1 : this.field.raycast(eye, aim, zeroDist);
     this.aimPoint.copy(eye).addScaledVector(aim, hit > 0 ? Math.min(hit, zeroDist) : zeroDist);
   }
 
@@ -1872,8 +1889,8 @@ export class PlayerWeapons {
     this.flarePopT += dt;
     const pop = Math.max(0, 1 - this.flarePopT / 0.06);
     const sum = glow + pop * 0.8;
-    if (sum > 1e-3) this.flareLight.position.copy(light.addScaledVector(this.flarePort, pop * 0.8).divideScalar(sum));
-    this.flareLight.intensity = FLARE_LIGHT * Math.min(glow, 4) + FLARE_POP_LIGHT * pop * pop;
+    if (sum > 1e-3) this.flareLightPos.copy(light.addScaledVector(this.flarePort, pop * 0.8).divideScalar(sum));
+    this.flareLightIntensity = FLARE_LIGHT * Math.min(glow, 4) + FLARE_POP_LIGHT * pop * pop;
     // Slowly restock
     this.flares = Math.min(this.flares, this.flareMag);
     if (this.flares < this.flareMag) this.flareRestock += dt;

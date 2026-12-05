@@ -111,6 +111,19 @@ export class Game {
   private readonly _dashV = new THREE.Vector3();
   private readonly _bloomF = new THREE.Vector3();
   private readonly _bloomU = new THREE.Vector3();
+  private readonly _vaporF = new THREE.Vector3();
+  private readonly _vaporA = new THREE.Vector3();
+  private readonly _vaporB = new THREE.Vector3();
+  private readonly _vaporR = new THREE.Vector3();
+  private readonly _vaporP = new THREE.Vector3();
+  private readonly _vaporV = new THREE.Vector3();
+  private readonly _jetState: JetState & { mode?: ReactorMode; overcharge?: boolean } = {
+    bootL: 0,
+    bootR: 0,
+    palmL: 0,
+    palmR: 0,
+    palmBoost: 0,
+  };
   /** Strafe-dash repulsor blooms still hot enough to hold a seeker. */
   private readonly blooms: { pos: THREE.Vector3; vel: THREE.Vector3; heat: number; eaten: boolean; t: number }[] = [];
   private readonly _neckTo = new THREE.Vector3();
@@ -127,6 +140,8 @@ export class Game {
     camera: THREE.PerspectiveCamera,
     opts: { maxParticles?: number } = {},
   ) {
+    // Detach workshop-only flare point light so flight shaders don't compile an unused point light
+    suit.detachWorkshopLights();
     // (the sea's swell at the clock the ocean is drawn at, and its foam map)
     this.ground = groundProbe(world.field, () => world.time, (ax, az, bx, bz, r, amount, inner) => world.ocean.foam(ax, az, bx, bz, r, amount, inner));
     this.model = new FlightModel(this.ground);
@@ -438,15 +453,14 @@ export class Game {
     }
     const o = this.driver.outputs;
     this.jets.eye = helmet ? this.rig.camera.position : null;
-    const jetState: JetState & { mode?: ReactorMode; overcharge?: boolean } = {
-      bootL: o.bootL,
-      bootR: o.bootR,
-      palmL: o.palmL,
-      palmR: o.palmR,
-      palmBoost: o.palmBoost,
-      mode: this.combat.reactor.mode,
-      overcharge: this.combat.reactor.overchargeActive,
-    };
+    const jetState = this._jetState;
+    jetState.bootL = o.bootL;
+    jetState.bootR = o.bootR;
+    jetState.palmL = o.palmL;
+    jetState.palmR = o.palmR;
+    jetState.palmBoost = o.palmBoost;
+    jetState.mode = this.combat.reactor.mode;
+    jetState.overcharge = this.combat.reactor.overchargeActive;
     this.jets.update(dt, this.suit, jetState, this.ground, this.particles, this.model.vel);
     // Strafe dash: the pushing palm's exhaust blows out of that palm, along
     // its jet (right dash → the left hand firing off to the left)
@@ -503,13 +517,15 @@ export class Game {
     this.cleanFlow = THREE.MathUtils.smoothstep(align, 0.8, 0.95);
     const trans = Math.exp(-Math.pow((m.mach - 0.975) / 0.035, 2)) * Math.exp(-Math.max(0, m.pos.y) / 3500) * this.cleanFlow;
     if (trans > 0.15 && Math.random() < trans * 0.3) {
-      const f = m.vel.clone().normalize();
-      const a = new THREE.Vector3(0, 1, 0).cross(f).normalize();
-      const b = new THREE.Vector3().crossVectors(f, a);
+      const f = this._vaporF.copy(m.vel).normalize();
+      const a = this._vaporA.crossVectors(UP, f).normalize();
+      const b = this._vaporB.crossVectors(f, a);
+      const v = this._vaporV.copy(m.vel).multiplyScalar(0.92);
       for (let i = 0; i < 6; i++) {
         const t = Math.random() * Math.PI * 2;
-        const r = a.clone().multiplyScalar(Math.cos(t)).addScaledVector(b, Math.sin(t));
-        this.particles.emit('vapor', m.pos.clone().addScaledVector(r, 0.9 + Math.random() * 0.6).addScaledVector(f, -0.3), m.vel.clone().multiplyScalar(0.92), { scale: 1.6 * trans });
+        const r = this._vaporR.copy(a).multiplyScalar(Math.cos(t)).addScaledVector(b, Math.sin(t));
+        const p = this._vaporP.copy(m.pos).addScaledVector(r, 0.9 + Math.random() * 0.6).addScaledVector(f, -0.3);
+        this.particles.emit('vapor', p, v, { scale: 1.6 * trans });
       }
     }
     // (high-g vapour off the back and the tips: GVaporFx)

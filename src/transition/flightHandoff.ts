@@ -83,8 +83,22 @@ export interface WorkshopHandle {
   cue(file: string, o: { offset?: number; duration: number; volume: number; fadeIn?: number; fadeOut?: number }): void;
 }
 
-/** Steps that block the main thread for long and only run in quiet windows. */
-const HEAVY = new Set(['world-field', 'pipelines', 'sim', 'settle0', 'gauge']);
+/**
+ * Steps that allocate WebGL contexts/resources or block the main thread.
+ * All WebGL/world-build steps wait for a quiet window (or urgent FLY click)
+ * so the live workshop never drops frames during background preload.
+ */
+const isHeavyStep = (step: string): boolean =>
+  step === 'context' ||
+  step.startsWith('world-') ||
+  step.startsWith('tex') ||
+  step === 'game' ||
+  step === 'post' ||
+  step === 'compile' ||
+  step === 'pipelines' ||
+  step === 'sim' ||
+  step.startsWith('settle') ||
+  step === 'gauge';
 
 const smooth = (x: number) => {
   const t = THREE.MathUtils.clamp(x, 0, 1);
@@ -92,10 +106,22 @@ const smooth = (x: number) => {
 };
 const sine = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * THREE.MathUtils.clamp(x, 0, 1));
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const idle = () =>
+const idle = (urgentCheck: () => boolean = () => false) =>
   new Promise<void>((r) => {
-    if ('requestIdleCallback' in window) window.requestIdleCallback(() => r(), { timeout: 1200 });
-    else setTimeout(r, 40);
+    if ('requestIdleCallback' in window) {
+      const wait = () => {
+        window.requestIdleCallback(
+          (deadline) => {
+            if (urgentCheck() || deadline.timeRemaining() >= 10) r();
+            else setTimeout(wait, 120);
+          },
+          { timeout: 1200 },
+        );
+      };
+      wait();
+    } else {
+      setTimeout(r, 120);
+    }
   });
 const UP = new THREE.Vector3(0, 1, 0);
 
@@ -158,17 +184,17 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
   let urgent = false;
   const buildLog: Record<string, number> = {};
 
-  /** Idle time for every step; quiet windows for the long ones; 0ms macrotask yield when urgent. */
+  /** Idle time for every step; quiet windows for WebGL/heavy ones; 0ms yield when urgent. */
   const pace = async (step: string) => {
     for (;;) {
       if (urgent) {
         await sleep(0);
         return;
       }
-      await idle();
+      await idle(() => urgent);
       // Before the workshop is attached its loader is still up: quiet
-      if (urgent || !HEAVY.has(step) || !ws || ws.isQuiet()) return;
-      await sleep(150);
+      if (urgent || !isHeavyStep(step) || !ws || ws.isQuiet()) return;
+      await sleep(200);
     }
   };
 
@@ -177,6 +203,8 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       const t0 = performance.now();
       const [{ FlightApp }, { Screens }] = await Promise.all([import('../flight/app'), import('../flight/ui/screens')]);
       buildLog.import = Math.round(performance.now() - t0);
+      // Gate 2nd WebGL2 context creation behind a quiet window (or FLY click) so it never stalls live frames
+      await pace('context');
       const screens = new Screens(layer.querySelector<HTMLElement>('#flight-ui')!, { embedded: true });
       const device = deviceProfile();
       const syncEl = overlay.querySelector<HTMLElement>('.ho-sync');

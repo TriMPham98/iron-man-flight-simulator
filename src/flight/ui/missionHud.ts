@@ -677,18 +677,10 @@ export class MissionHud {
     this.cardEl.classList.toggle('victory', t.phase === 'victory');
     this.cardEl.classList.toggle('failed', t.phase === 'failed');
 
-    const sig = JSON.stringify([
-      t.code,
-      t.phase,
-      t.objective,
-      t.subObjective,
-      t.progressText,
-      t.progress01 !== undefined ? Math.round(t.progress01 * 100) : -1,
-      t.timerSec != null ? Math.ceil(t.timerSec) : -1,
-      t.warning,
-      t.badge,
-      t.meter ? [t.meter.label, Math.round(t.meter.value * 100), t.meter.tone, t.meter.detail] : null,
-    ]);
+    const pct = t.progress01 !== undefined ? Math.round(t.progress01 * 100) : -1;
+    const eta = t.timerSec != null ? Math.ceil(t.timerSec) : -1;
+    const mSig = t.meter ? `${t.meter.label}|${Math.round(t.meter.value * 100)}|${t.meter.tone}|${t.meter.detail ?? ''}` : '';
+    const sig = `${t.code}|${t.phase}|${t.objective}|${t.subObjective ?? ''}|${t.progressText ?? ''}|${pct}|${eta}|${t.warning ?? ''}|${t.badge?.tone ?? ''}:${t.badge?.text ?? ''}|${mSig}`;
     if (sig === this.lastCardSignature) return;
     this.lastCardSignature = sig;
 
@@ -781,11 +773,12 @@ export class MissionHud {
         node.arrow.style.transform = `rotate(${ang + Math.PI / 2}rad)`;
       }
 
-      node.el.className = `mh-wp ${toneClass(wp.color)}${wp.pulse ? ' pulse' : ''}${onScreen ? '' : ' offscreen'}`;
-      node.el.style.left = `${sx.toFixed(1)}px`;
-      node.el.style.top = `${sy.toFixed(1)}px`;
-      node.label.textContent = wp.label;
-      node.dist.textContent = wp.detail ? `${formatDist(dist)} · ${wp.detail}` : formatDist(dist);
+      const cls = `mh-wp ${toneClass(wp.color)}${wp.pulse ? ' pulse' : ''}${onScreen ? '' : ' offscreen'}`;
+      if (node.el.className !== cls) node.el.className = cls;
+      node.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      if (node.label.textContent !== wp.label) node.label.textContent = wp.label;
+      const distText = wp.detail ? `${formatDist(dist)} · ${wp.detail}` : formatDist(dist);
+      if (node.dist.textContent !== distText) node.dist.textContent = distText;
     }
 
     for (let i = waypoints.length; i < this.wpPool.length; i++) {

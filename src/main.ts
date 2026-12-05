@@ -356,6 +356,11 @@ async function boot(): Promise<void> {
   /** The fly prompt is up (from the hover test until the doff starts). */
   let flyOffered = false;
   const FLY_OFFER_AT = (FLIGHT_CHECK_STEPS.find((s) => /HOVER/.test(s.status)) ?? FLIGHT_CHECK_STEPS[FLIGHT_CHECK_STEPS.length - 1]).at;
+  /** Dirty / throttle state for the 5-pass offscreen contact shadow. */
+  let contactDirty = true;
+  let contactFrame = 0;
+  let lastContactCycleT = -1;
+  let lastContactHanding = false;
 
   const loop = () => {
     if (!visible || retired) return;
@@ -452,7 +457,20 @@ async function boot(): Promise<void> {
       post.setBloomStrength(0.12 + ignSwell * 0.19 + Math.min(0.11, sparkEnergy * 0.075));
       post.setExposureScale(1);
     }
-    contact.update();
+    // Contact shadow: skip all 5 offscreen passes when the suit & arms are stationary
+    // (INITIATE gate, paused, or static orbit) and run at 30 Hz during motion (heavily blurred).
+    const cyc = session.getCycle();
+    const cycleMoved = Math.abs(cyc.t - lastContactCycleT) > 1e-4;
+    if (cycleMoved || handing !== lastContactHanding) {
+      contactDirty = true;
+      lastContactCycleT = cyc.t;
+      lastContactHanding = handing;
+    }
+    const moving = handing || (ui.hasInitiated() && cyc.playing);
+    if (contactDirty || (moving && (contactFrame++ & 1) === 0)) {
+      contact.update();
+      contactDirty = false;
+    }
     post.render(delta);
   };
 
@@ -544,14 +562,12 @@ async function boot(): Promise<void> {
     },
     setVolume: (v) => audioTimeline.engine.setMasterVolume(v),
     retire: retireWorkshop,
-    // Long one-off steps only where nobody sees a frame drop: under the boot
-    // loader (not its last beat, the reveal), at the INITIATE gate once the
-    // intro dolly has settled, in a background tab or on a held frame
+    // Heavy flight preload steps only run when nothing on screen can visibly hitch:
+    // under the boot loader, in a background tab, or paused on a held frame (Space).
+    // (The INITIATE gate animates Dummy, screens & holo at 60 fps, so never stall it.)
     isQuiet: () =>
       !document.body.classList.contains('scene-ready') ||
       document.visibilityState === 'hidden' ||
-      (!ui.hasInitiated() && introCam.done()) ||
-      // Held on a frame (Space): nothing moving to stutter
       (ui.hasInitiated() && !session.getCycle().playing),
     // From anywhere in the cycle the suit flies itself out through the roof
     // (reduced motion: no check or doff to run through, a plain dissolve)
@@ -644,15 +660,14 @@ async function boot(): Promise<void> {
   introCam.begin();
   document.body.classList.add('scene-revealed');
 
-  // Post-reveal idle tasks: warm remaining SFX in small batches, prebuild
-  // diagnostic wireframe, and preload the flight sim without hurting boot.
+  // Post-reveal idle tasks: warm remaining SFX in small batches, and start
+  // JS-only flight preload (WebGL context & world build wait for a quiet window
+  // or FLY click so the opening intro dolly & workshop stay locked at 60 fps).
+  // Diagnostic wireframe builds lazily when showcase orbit starts (assemblySession).
   void idleTick().then(() => {
     if (retired) return;
     void audioTimeline.engine.warmBatch(backgroundAudioFiles, 4);
     if (flightPreload) void handoff.preload().catch(() => undefined);
-    void idleTick().then(() => {
-      if (!retired) suit.prepareDiagnosticScan();
-    });
   });
 }
 

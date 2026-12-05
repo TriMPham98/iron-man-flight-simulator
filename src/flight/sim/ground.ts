@@ -25,10 +25,12 @@ export function groundProbe(
 ): GroundProbe & { isDeck(x: number, z: number): boolean } {
   const isWater = (x: number, z: number) => field.meshHeightAt(x, z) < 0 && structureTop(field, x, z) === -Infinity;
   return {
-    surface: (x, z) => {
+    surface: (x, z, yHint?: number) => {
       const top = structureTop(field, x, z);
       const h = field.meshHeightAt(x, z);
       if (h >= 0 || top !== -Infinity) return Math.max(h, 0, top);
+      // Swell never exceeds ~4 m: skip 96-mode seaHeightAt() for airborne objects well above the sea
+      if (yHint !== undefined && yHint > 12) return 0;
       return Math.max(h, seaHeightAt(x, z, clock()) * shoreAmp(-field.baseAt(x, z)));
     },
     isWater,

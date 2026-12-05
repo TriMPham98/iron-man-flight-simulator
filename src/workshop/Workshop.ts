@@ -513,13 +513,16 @@ export class Workshop {
     return segs[segs.length - 1];
   }
 
+  private readonly _pfMat = new THREE.Matrix4();
+  private readonly _toolScratch = { pos: this._p, quat: this._q };
+
   // ── Per-frame ─────────────────────────────────────────────────────
 
   /** Drive every arm, lift, mast, well and tool effect (rig already posed). */
   apply(frame: SuitUpFrame): void {
     const t = frame.t;
     const live = Number.isFinite(this.lastT) && t > this.lastT && t - this.lastT < 0.25;
-    const tool = { pos: this._p, quat: this._q };
+    const tool = this._toolScratch;
     let worst = 0;
 
     // Building: nothing is up for a doff
@@ -529,6 +532,13 @@ export class Workshop {
       const seg = this.segmentAt(r.id, t);
       let recoil = 0;
       const stow = this.doffT === null ? r.stow : this.doffStow(r.id, this.doffT);
+      // Fully stowed arms are hidden under the deck/ceiling: skip 6-DOF IK completely
+      if (stow >= 1) {
+        arm.group.position.copy(arm.base);
+        arm.setStow(1, this.stowDepth(arm));
+        this.updateMast(r.id, arm);
+        continue;
+      }
       if (stow > 0) {
         // Stow from wherever the program parked the tool (a doffed arm
         // folds away from home, where its reversed program ends)
@@ -563,13 +573,12 @@ export class Workshop {
         const tf = this.suit.kin.taskFrame(seg.task, lead, this._m);
         this.suit.kin.toolPose(seg.task, tf, tool.pos, tool.quat);
       } else {
-        const pf = this.partFrame(seg.pass.spec.piece, frame.pieces, new THREE.Matrix4());
+        const pf = this.partFrame(seg.pass.spec.piece, frame.pieces, this._pfMat);
         recoil = this.passPose(seg.pass, pf, t, tool).recoil;
       }
 
       // Solve at the deployed mount, then fold + ride the elevator / mast
       arm.group.position.copy(arm.base);
-      arm.group.updateMatrixWorld(true);
       const err = arm.reachWorld(tool.pos, tool.quat);
       if (stow <= 0) worst = Math.max(worst, err);
       arm.setStow(stow, this.stowDepth(arm));

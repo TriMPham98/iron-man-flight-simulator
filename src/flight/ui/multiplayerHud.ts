@@ -72,6 +72,8 @@ const STYLES = /* css */ `
 /* ── 3D Projected Wingman / Opponent Marker ── */
 .mp-marker {
   position: fixed;
+  left: 0;
+  top: 0;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
@@ -751,14 +753,16 @@ export class MultiplayerHud {
     }
 
     const isDuel = this.session.mode === 'duel';
-    this.markerEl.className = `mp-marker${isDuel ? ' duel' : ''}${onScreen ? '' : ' offscreen'}`;
-    this.markerEl.style.left = `${sx.toFixed(1)}px`;
-    this.markerEl.style.top = `${sy.toFixed(1)}px`;
+    const cls = `mp-marker${isDuel ? ' duel' : ''}${onScreen ? '' : ' offscreen'}`;
+    if (this.markerEl.className !== cls) this.markerEl.className = cls;
+    this.markerEl.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
 
     const suitTag = peer.variant === 'warmachine' ? 'WAR MACHINE' : 'IRON MAN';
-    this.mLabelEl.textContent = `${suitTag} · ${peer.callsign}`;
+    const label = `${suitTag} · ${peer.callsign}`;
+    if (this.mLabelEl.textContent !== label) this.mLabelEl.textContent = label;
     // (just the range: their airspeed is theirs to know)
-    this.mDistEl.textContent = formatDist(dist);
+    const distText = formatDist(dist);
+    if (this.mDistEl.textContent !== distText) this.mDistEl.textContent = distText;
   }
 
   dispose(): void {

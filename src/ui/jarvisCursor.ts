@@ -167,16 +167,25 @@ export function installJarvisCursor(): () => void {
     el.style.transform = `translate3d(${clientX}px, ${clientY}px, 0)`;
   };
 
+  let lastTarget: EventTarget | null = null;
+  let lastDown = false;
+
   const onPointerMove = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
     place(e.clientX, e.clientY);
     bumpActivity();
-    setMode(resolveMode(e.target, pointerDown));
+    if (e.target !== lastTarget || pointerDown !== lastDown) {
+      lastTarget = e.target;
+      lastDown = pointerDown;
+      setMode(resolveMode(e.target, pointerDown));
+    }
   };
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse' && e.pointerType !== 'pen') return;
     pointerDown = true;
+    lastTarget = e.target;
+    lastDown = true;
     place(e.clientX, e.clientY);
     bumpActivity();
     setMode(resolveMode(e.target, true));

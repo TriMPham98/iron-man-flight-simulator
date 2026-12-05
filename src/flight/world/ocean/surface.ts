@@ -52,6 +52,7 @@ export const SURFACE_VERT = /* glsl */ `
 precision highp sampler2DArray;
 attribute vec4 aNode; // x0, z0, size, lod
 uniform sampler2DArray uDisp;
+uniform sampler2D uFoamTex;
 uniform vec4 uCascL;
 uniform float uGrid;
 uniform float uR0;
@@ -61,6 +62,7 @@ varying vec2 vXZ;
 varying float vHeight;
 varying float vAmp;
 varying float vBaseGround;
+varying float vMacro;
 ${TERRAIN_SAMPLE_GLSL}
 ${SHORE_GLSL}
 void main() {
@@ -84,6 +86,10 @@ void main() {
   vHeight = disp.y;
   vAmp = amp;
   vBaseGround = baseGround;
+  // Kilometre-scale wind-sea modulation varies slowly across km: sample per vertex
+  vec2 mq = mat2(0.8, -0.6, 0.6, 0.8) * xz;
+  float macroN = textureLod(uFoamTex, xz / 5300.0 + 0.37, 0.0).b * 0.55 + textureLod(uFoamTex, mq / 13700.0, 0.0).b * 0.45;
+  vMacro = mix(0.65, 1.3, smoothstep(0.32, 0.68, macroN));
   disp *= amp;
   vec3 world = vec3(xz.x + disp.x, disp.y, xz.y + disp.z);
   vWorld = world;
@@ -99,7 +105,6 @@ void main() {
 
 export const SURFACE_FRAG = /* glsl */ `
 precision highp sampler2DArray;
-uniform sampler2DArray uDisp;
 uniform sampler2DArray uDeriv;
 uniform sampler2DArray uMom;
 uniform sampler2D uFoamTex;
@@ -121,6 +126,7 @@ varying vec2 vXZ;
 varying float vHeight;
 varying float vAmp;
 varying float vBaseGround;
+varying float vMacro;
 ${TERRAIN_SAMPLE_GLSL}
 ${ATMOSPHERE_GLSL}
 const float PI = 3.14159265358979;
@@ -159,11 +165,7 @@ void main() {
   // Wind gusts ("cat's paws"): patches where the short ripples are stronger or calmer
   float gustN = texture(uFoamTex, xz * 0.011 + uWind.xy * (uTime * 0.0004)).b;
   float gust = mix(0.35, 1.2, smoothstep(0.3, 0.72, gustN));
-  // Kilometre-scale, non-repeating variation of the wind sea (breaks up any
-  // tiling of the patches seen from altitude)
-  vec2 mq = mat2(0.8, -0.6, 0.6, 0.8) * xz;
-  float macroN = texture(uFoamTex, xz / 5300.0 + 0.37).b * 0.55 + texture(uFoamTex, mq / 13700.0).b * 0.45;
-  float macro = mix(0.65, 1.3, smoothstep(0.32, 0.68, macroN));
+  float macro = vMacro;
 
   // Fine cascades become sub-pixel in the far distance and are already covered
   // by Cox-Munk unresolved variance, so fade and skip their array fetches out far
@@ -182,12 +184,12 @@ void main() {
     gk *= amp;
     vec3 uv = vec3(xz / uCascL[c], float(c));
     vec4 dv = texture(uDeriv, uv) * gk;
-    vec4 mv = texture(uMom, uv) * (gk * gk);
-    vec4 av = texture(uDisp, uv) * gk;
+    vec4 mvRaw = texture(uMom, uv);
+    vec3 mv = mvRaw.xyz * (gk * gk);
     s += dv.xy;
     jxx += dv.z;
     jzz += dv.w;
-    jxz += av.w;
+    jxz += mvRaw.w * gk;
     cov += vec3(max(mv.x - dv.x * dv.x, 0.0), max(mv.y - dv.y * dv.y, 0.0), mv.z - dv.x * dv.y);
   }
 
@@ -285,11 +287,13 @@ void main() {
   float fresh = clamp((uFoamP.x - J) * uFoamP.y, 0.0, 1.0);
   float cover = clamp((max(fwl.r, fresh * (1.0 - w1 * 0.7)) + fwl.g * 0.6) * uFoamP.z, 0.0, 1.5);
   // aged foam breaks into wind-aligned streaks; fresh crest foam stays dense
-  vec2 wd = uWind.xy;
-  vec2 ws = vec2(dot(xz, wd), dot(xz, vec2(-wd.y, wd.x)));
-  float streak = texture(uFoamTex, ws * vec2(0.035, 0.11)).a;
   float freshK = clamp(fwl.g * 2.0 + fresh, 0.0, 1.0);
-  cover *= mix(smoothstep(0.25, 0.75, streak) * 1.5, 1.0, freshK);
+  if (cover > 0.001 && freshK < 0.999) {
+    vec2 wd = uWind.xy;
+    vec2 ws = vec2(dot(xz, wd), dot(xz, vec2(-wd.y, wd.x)));
+    float streak = texture(uFoamTex, ws * vec2(0.035, 0.11)).a;
+    cover *= mix(smoothstep(0.25, 0.75, streak) * 1.5, 1.0, freshK);
+  }
   float pat = foamPattern(xz, uTime);
 
   // Surf: swell crests spill over the outer shelf, and lines of wash surge
@@ -312,21 +316,25 @@ void main() {
   // submerged bubbles brighten and tint the water just beneath foam
   body += uSss.rgb * (sunE * 0.05 + ambient * 0.35) * clamp(cover, 0.0, 1.0);
   body += vec3(0.10, 0.32, 0.30) * skyUp * fwl.g * 0.35;
-  float bub = texture(uFoamTex, xz * 1.9 + vec2(0.21, 0.53)).g;
-  vec3 foamAlb = vec3(0.82, 0.87, 0.92) * (0.78 + 0.3 * bub);
-  // foam scatters light from the whole hemisphere; grazing sun is largely
-  // self-shadowed by its lumpy micro-structure
-  vec3 foamAmb = skyHemi + skyN * 0.3;
-  vec3 foamAmbN = mix(foamAmb, vec3(dot(foamAmb, vec3(0.2126, 0.7152, 0.0722))), 0.85);
-  vec3 foamLit = foamAlb * (sunE * max(dot(nrm, Ld), 0.0) * 0.318 * 0.5 + foamAmbN * 1.1);
 
   vec3 col = body * (1.0 - Fr) + refl * Fr + spec;
-  col = mix(col, foamLit, foamMask * 0.95);
+  if (foamMask > 0.001) {
+    float bub = texture(uFoamTex, xz * 1.9 + vec2(0.21, 0.53)).g;
+    vec3 foamAlb = vec3(0.82, 0.87, 0.92) * (0.78 + 0.3 * bub);
+    // foam scatters light from the whole hemisphere; grazing sun is largely
+    // self-shadowed by its lumpy micro-structure
+    vec3 foamAmb = skyHemi + skyN * 0.3;
+    vec3 foamAmbN = mix(foamAmb, vec3(dot(foamAmb, vec3(0.2126, 0.7152, 0.0722))), 0.85);
+    vec3 foamLit = foamAlb * (sunE * max(dot(nrm, Ld), 0.0) * 0.318 * 0.5 + foamAmbN * 1.1);
+    col = mix(col, foamLit, foamMask * 0.95);
+  }
   col = applyHaze(col, cameraPosition, vWorld, sunVis);
   // Past the planet's horizon (the world is flat, the sky isn't) the sea
   // gives way to the sky's own colour below the horizon line
   float horizonD = sqrt(2.0 * 6.371e6 * max(cameraPosition.y, 2.0));
-  col = mix(col, textureLod(uSkyCube, -V, 0.0).rgb, smoothstep(0.5, 1.0, dist / horizonD));
+  if (dist > horizonD * 0.5) {
+    col = mix(col, textureLod(uSkyCube, -V, 0.0).rgb, smoothstep(0.5, 1.0, dist / horizonD));
+  }
   gl_FragColor = vec4(col, 1.0);
 }
 `;

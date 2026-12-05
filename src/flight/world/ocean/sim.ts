@@ -73,8 +73,11 @@ export class OceanSim {
   private readonly assemble: THREE.RawShaderMaterial;
   private readonly foamUpd: THREE.RawShaderMaterial;
   private readonly foamRt: THREE.WebGLRenderTarget[][];
-  private foamCur = 0;
+  private readonly foamCur = [0, 0];
+  private readonly foamDt = [0, 0];
   private readonly foamSnap = [0, 0, 0, 0];
+  private readonly foamSnapUniform = [0, 0, 0, 0];
+  private foamStep = 0;
   private foamFirst = true;
   private foamTexRt: THREE.WebGLRenderTarget | null;
   private readonly stampA = Array.from({ length: FOAM_STAMPS }, () => new THREE.Vector4());
@@ -120,7 +123,7 @@ export class OceanSim {
       uPrev: { value: null },
       uDisp: { value: this.disp.texture },
       uDeriv: { value: this.deriv.texture },
-      uSnap: { value: [0, 0, 0, 0] },
+      uSnap: { value: this.foamSnapUniform },
       uRes: { value: this.foamRes },
       uTexel: { value: 1 },
       uDt: { value: 0 },
@@ -232,28 +235,37 @@ export class OceanSim {
       }
     }
 
-    // Foam clipmaps (ping-pong)
+    // Foam clipmaps (ping-pong): alternate the two 512² levels on steady steps
+    // to halve foam pass + mipmap cost; update both on boot or when splashes stamp
     const f = this.foamUpd.uniforms;
-    const next = 1 - this.foamCur;
-    f.uDt.value = Math.min(dt, 0.1);
-    f.uFirst.value = this.foamFirst ? 1 : 0;
+    const stepDt = Math.min(dt, 0.1);
+    const updateAll = this.foamFirst || this.stamps > 0;
+    const activeLevel = this.foamStep++ & 1;
     f.uStamps.value = this.stamps;
     for (let l = 0; l < FOAM_LEVELS.length; l++) {
+      this.foamDt[l] += stepDt;
       const ts = FOAM_LEVELS[l] / this.foamRes;
       const cx = Math.floor(eye.x / ts);
       const cz = Math.floor(eye.z / ts);
       // Teleports (more than half a window): start fresh
       const jump = Math.abs(cx - this.foamSnap[l * 2]) > this.foamRes / 2 || Math.abs(cz - this.foamSnap[l * 2 + 1]) > this.foamRes / 2;
-      f.uSnap.value = [cx, cz, this.foamSnap[l * 2], this.foamSnap[l * 2 + 1]];
+      if (!updateAll && !jump && l !== activeLevel) continue;
+      const next = 1 - this.foamCur[l];
+      this.foamSnapUniform[0] = cx;
+      this.foamSnapUniform[1] = cz;
+      this.foamSnapUniform[2] = this.foamSnap[l * 2];
+      this.foamSnapUniform[3] = this.foamSnap[l * 2 + 1];
+      f.uDt.value = Math.min(this.foamDt[l], 0.2);
+      this.foamDt[l] = 0;
       f.uFirst.value = this.foamFirst || jump ? 1 : 0;
       this.foamSnap[l * 2] = cx;
       this.foamSnap[l * 2 + 1] = cz;
       f.uTexel.value = ts;
-      f.uPrev.value = this.foamRt[l][this.foamCur].texture;
+      f.uPrev.value = this.foamRt[l][this.foamCur[l]].texture;
       this.pass(this.foamUpd, this.foamRt[l][next]);
       this.foamWorld[l] = this.foamRt[l][next].texture;
+      this.foamCur[l] = next;
     }
-    this.foamCur = next;
     this.foamFirst = false;
     this.stamps = 0;
 

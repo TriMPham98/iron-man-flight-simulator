@@ -246,13 +246,6 @@ export function bindInput(options: BindInputOptions): void {
         // Final seamless mesh has no per-shard flight path
         pick.apply(obj, null);
         ui.setReclassPick(null);
-        ui.setDebugPickedPiece({
-          id: obj.name || 'final-mesh',
-          wave: 'power',
-          meshName: obj.name,
-          visible: obj.visible,
-          note: 'seamless final suit',
-        });
         return;
       }
     }
@@ -260,7 +253,6 @@ export function bindInput(options: BindInputOptions): void {
     if (hits.length === 0) {
       // Clicked empty space — clear selection
       pick.clear();
-      ui.setDebugPickedPiece(null);
       ui.setReclassPick(null);
       return;
     }
@@ -270,30 +262,11 @@ export function bindInput(options: BindInputOptions): void {
       const obj = hits[0].object;
       pick.apply(obj, null);
       ui.setReclassPick(null);
-      ui.setDebugPickedPiece({
-        id: obj.name || obj.uuid.slice(0, 8),
-        wave: 'power',
-        meshName: obj.name,
-        visible: obj.visible,
-        note: 'unmapped mesh',
-      });
       return;
     }
 
     const path = session.assembly?.samplePiecePath?.(piece.id) ?? null;
     pick.apply(piece.mesh, path);
     ui.setReclassPick(piece);
-    ui.setDebugPickedPiece({
-      id: piece.id,
-      wave: piece.wave,
-      meshName: piece.mesh.name,
-      visible: piece.mesh.visible,
-      rest: {
-        x: piece.restPosition.x,
-        y: piece.restPosition.y,
-        z: piece.restPosition.z,
-      },
-      note: path && path.length > 1 ? `${piece.label} · carry path shown` : piece.label,
-    });
   });
 }

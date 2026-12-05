@@ -38,17 +38,20 @@ const VERT = /* glsl */ `
 attribute vec4 iPuff; // xyz, radius
 attribute float iSeed;
 varying vec2 vUv;
+varying vec2 vRotUv;
 varying float vFade;
 varying float vHaze;
 varying vec3 vHazeCol;
 varying vec3 vCenterDir;
-varying float vSeed;
 varying float vBaseK;
 ${ATMOSPHERE_GLSL}
 void main() {
   vUv = uv;
   // (the seed carries the puff's height up its cloud in its whole part)
-  vSeed = fract(iSeed);
+  float a = fract(iSeed) * 6.2831;
+  float ca = cos(a);
+  float sa = sin(a);
+  vRotUv = mat2(ca, -sa, sa, ca) * (uv - 0.5) + 0.5;
   vec3 c = iPuff.xyz;
   float r = iPuff.w;
   vec4 mv = viewMatrix * vec4(c, 1.0);
@@ -73,19 +76,14 @@ uniform vec3 uSunCol;
 uniform vec3 uAmbTop;
 uniform vec3 uAmbBottom;
 varying vec2 vUv;
+varying vec2 vRotUv;
 varying float vFade;
 varying float vHaze;
 varying vec3 vHazeCol;
 varying vec3 vCenterDir;
-varying float vSeed;
 varying float vBaseK;
 void main() {
-  // Rotate the texture per puff
-  float a = vSeed * 6.2831;
-  float ca = cos(a);
-  float sa = sin(a);
-  vec2 uv = mat2(ca, -sa, sa, ca) * (vUv - 0.5) + 0.5;
-  vec4 tex = texture2D(uMap, uv);
+  vec4 tex = texture2D(uMap, vRotUv);
   float density = tex.a;
   if (density * vFade < 0.01) discard;
   vec2 p = vUv * 2.0 - 1.0;
@@ -245,7 +243,37 @@ export class Clouds {
       }
     }
     const N = this.puffs.length;
-    const quad = new THREE.PlaneGeometry(1, 1);
+    // Octagonal billboard inscribed around the puff disc (radius 0.5) trims ~17% of
+    // transparent corner overdraw where puffTexture alpha is guaranteed zero
+    const quad = (() => {
+      const g = new THREE.BufferGeometry();
+      const s = 0.5;
+      const k = 0.5 * (Math.SQRT2 - 1); // tangent octagon vertex offset (~0.2071)
+      const pts: [number, number][] = [
+        [0, 0],
+        [-k, -s],
+        [k, -s],
+        [s, -k],
+        [s, k],
+        [k, s],
+        [-k, s],
+        [-s, k],
+        [-s, -k],
+      ];
+      const pos = new Float32Array(pts.length * 3);
+      const uv = new Float32Array(pts.length * 2);
+      for (let i = 0; i < pts.length; i++) {
+        pos[i * 3] = pts[i][0];
+        pos[i * 3 + 1] = pts[i][1];
+        uv[i * 2] = pts[i][0] + 0.5;
+        uv[i * 2 + 1] = pts[i][1] + 0.5;
+      }
+      const idx = new Uint16Array([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 7, 0, 7, 8, 0, 8, 1]);
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      g.setIndex(new THREE.BufferAttribute(idx, 1));
+      return g;
+    })();
     const makeGeo = () => {
       const geo = new THREE.InstancedBufferGeometry();
       geo.index = quad.index;

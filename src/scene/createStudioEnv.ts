@@ -29,8 +29,21 @@ export function applyStudioEnvironment(
   const envHot = new THREE.DirectionalLight(0xfff0e0, 2.8);
   envHot.position.set(0, 2, 6);
   envScene.add(envHot);
+  // Secondary fills folded from real-time lights into baked PMREM (zero per-fragment cost)
+  const envFrontSide = new THREE.DirectionalLight(0xffe8d0, 1.8);
+  envFrontSide.position.set(3.2, 2, 4.5);
+  envScene.add(envFrontSide);
+  const envFill = new THREE.DirectionalLight(0xb0a0e0, 1.3);
+  envFill.position.set(-2.8, 1.8, 3.5);
+  envScene.add(envFill);
+  const envKick = new THREE.DirectionalLight(0x5ec8d8, 0.9);
+  envKick.position.set(0.2, -1.8, 2.8);
+  envScene.add(envKick);
+  const envBackWarm = new THREE.DirectionalLight(0xffe4c8, 1.1);
+  envBackWarm.position.set(-2.4, 2.2, -4.5);
+  envScene.add(envBackWarm);
   const envMap = pmrem.fromScene(envScene, 0.02).texture;
   scene.environment = envMap;
-  scene.environmentIntensity = 1.15;
+  scene.environmentIntensity = 1.25;
   pmrem.dispose();
 }

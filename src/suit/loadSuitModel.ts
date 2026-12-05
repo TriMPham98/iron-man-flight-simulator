@@ -436,20 +436,22 @@ export async function loadSuitModel(
     glowMaterials.push({ material: std, baseIntensity: template.baseGlowIntensity });
   }
 
-  // Every part gets its own material (shared maps + program within this Suit)
-  // so the reset dissolve can run per part; all of them take the systems glow.
-  const ownMaterial = (): THREE.Material => {
-    if (template.baseGlowIntensity === null) return instanceBase;
-    const m = cloneGlowMaterial(instanceBase as THREE.MeshStandardMaterial);
-    glowMaterials.push({ material: m, baseIntensity: template.baseGlowIntensity });
-    return m;
-  };
+  // Share one clipped material across all 29 armor pieces and one clip-free
+  // material for the seamless final mesh (cuts 30 materials -> 2).
+  const sharedPieceMat: THREE.Material =
+    template.baseGlowIntensity === null
+      ? instanceBase
+      : (() => {
+          const m = cloneGlowMaterial(instanceBase as THREE.MeshStandardMaterial);
+          glowMaterials.push({ material: m, baseIntensity: template.baseGlowIntensity });
+          return m;
+        })();
 
   const pieces: ArmorPiece[] = [];
   for (const buf of template.cut) {
     const def = armorPieceDef(buf.id);
     const geo = pieceGeometry(buf);
-    const mesh = skinnedMesh(geo, ownMaterial(), `piece-${def.id}`);
+    const mesh = skinnedMesh(geo, sharedPieceMat, `piece-${def.id}`);
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
     group.add(mesh);
@@ -471,7 +473,7 @@ export async function loadSuitModel(
 
   const finalModel = new THREE.Group();
   finalModel.name = 'finalSuit';
-  const finalMesh = skinnedMesh(finalGeo, ownMaterial(), 'suit-final');
+  const finalMesh = skinnedMesh(finalGeo, instanceBase, 'suit-final');
   finalModel.add(finalMesh);
   finalModel.visible = false;
   group.add(finalModel);

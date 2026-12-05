@@ -127,7 +127,6 @@ vec3 safeScene(vec2 uv) {
   return count > 0.0 ? sum / count : vec3(0.0);
 }
 vec3 squash(vec3 c) { return c / (1.0 + max(c.r, max(c.g, c.b))); }
-vec3 sceneTap(vec2 uv) { return squash(safeScene(uv)); }
 vec3 sceneSharp(vec2 uv) {
   vec2 p = uv * uSrcRes;
   vec2 tc = floor(p - 0.5) + 0.5;
@@ -145,11 +144,23 @@ vec3 sceneSharp(vec2 uv) {
   float wC = w12.x * w12.y;
   float wR = w3.x * w12.y;
   float wD = w12.x * w3.y;
-  vec3 cU = sceneTap(vec2(t12.x, t0.y));
-  vec3 cL = sceneTap(vec2(t0.x, t12.y));
-  vec3 cC = sceneTap(vec2(t12.x, t12.y));
-  vec3 cR = sceneTap(vec2(t3.x, t12.y));
-  vec3 cD = sceneTap(vec2(t12.x, t3.y));
+  vec3 hU = safeHdr(texture2D(tScene, vec2(t12.x, t0.y)).rgb);
+  vec3 hL = safeHdr(texture2D(tScene, vec2(t0.x, t12.y)).rgb);
+  vec3 hC = safeHdr(texture2D(tScene, vec2(t12.x, t12.y)).rgb);
+  vec3 hR = safeHdr(texture2D(tScene, vec2(t3.x, t12.y)).rgb);
+  vec3 hD = safeHdr(texture2D(tScene, vec2(t12.x, t3.y)).rgb);
+  // Suppress isolated single-pixel HDR fireflies using the 4 already-fetched neighbours
+  float lC = dot(hC, vec3(0.2126, 0.7152, 0.0722));
+  if (lC > 12.0) {
+    float nl = max(max(dot(hU, vec3(0.2126, 0.7152, 0.0722)), dot(hD, vec3(0.2126, 0.7152, 0.0722))),
+                   max(dot(hL, vec3(0.2126, 0.7152, 0.0722)), dot(hR, vec3(0.2126, 0.7152, 0.0722))));
+    if (lC > max(4.0, nl * 2.5)) hC = (hU + hD + hL + hR) * 0.25;
+  }
+  vec3 cU = squash(hU);
+  vec3 cL = squash(hL);
+  vec3 cC = squash(hC);
+  vec3 cR = squash(hR);
+  vec3 cD = squash(hD);
   vec3 r = cU * wU + cL * wL + cC * wC + cR * wR + cD * wD;
   vec3 lo = min(cC, min(min(cU, cD), min(cL, cR)));
   vec3 hi = max(cC, max(max(cU, cD), max(cL, cR)));
@@ -177,13 +188,13 @@ void main() {
     if (uUpscale > 0.5) {
       hdr = sceneSharp(uv);
       if (fr > 1e-5) {
-        hdr.r = safeScene(uv - c * fr).r;
-        hdr.b = safeScene(uv + c * fr).b;
+        hdr.r = safeHdr(texture2D(tScene, uv - c * fr).rgb).r;
+        hdr.b = safeHdr(texture2D(tScene, uv + c * fr).rgb).b;
       }
     } else if (fr > 1e-5) {
-      hdr.r = safeScene(uv - c * fr).r;
+      hdr.r = safeHdr(texture2D(tScene, uv - c * fr).rgb).r;
       hdr.g = safeScene(uv).g;
-      hdr.b = safeScene(uv + c * fr).b;
+      hdr.b = safeHdr(texture2D(tScene, uv + c * fr).rgb).b;
     } else {
       hdr = safeScene(uv);
     }
@@ -192,8 +203,8 @@ void main() {
     if (uSpeed > 0.04 && c2 > 0.06) {
       float smearK = min(1.5, uSpeed * uThrustBoost) * smoothstep(0.06, 0.32, c2);
       vec2 stepUv = c * (0.012 * smearK);
-      vec3 s1 = safeScene(clamp(uv - stepUv, 0.001, 0.999));
-      vec3 s2 = safeScene(clamp(uv - stepUv * 2.0, 0.001, 0.999));
+      vec3 s1 = safeHdr(texture2D(tScene, clamp(uv - stepUv, 0.001, 0.999)).rgb);
+      vec3 s2 = safeHdr(texture2D(tScene, clamp(uv - stepUv * 2.0, 0.001, 0.999)).rgb);
       hdr = mix(hdr, (hdr + s1 + s2) * (1.0 / 3.0), min(0.68, smearK * 0.42));
     }
   }

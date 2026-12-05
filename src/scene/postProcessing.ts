@@ -94,6 +94,17 @@ export function createPostProcessing(
     0.4,
     0.94,
   );
+  // Bloom passes are full-screen quads that never use depth/stencil: skip allocating 11 depth RBs
+  bloom.renderTargetBright.depthBuffer = false;
+  bloom.renderTargetBright.stencilBuffer = false;
+  for (const rt of bloom.renderTargetsHorizontal) {
+    rt.depthBuffer = false;
+    rt.stencilBuffer = false;
+  }
+  for (const rt of bloom.renderTargetsVertical) {
+    rt.depthBuffer = false;
+    rt.stencilBuffer = false;
+  }
   composer.addPass(bloom);
 
   const outputPass = new OutputPass();

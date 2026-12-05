@@ -377,8 +377,8 @@ function runInTime(dx: number, dz: number, vx: number, vz: number): number {
 }
 
 export interface GroundProbe {
-  /** Surface height under a point (ground or sea, m). */
-  surface(x: number, z: number): number;
+  /** Surface height under a point (ground or sea, m). Optional `yHint` skips ocean swell trig when high above water. */
+  surface(x: number, z: number, yHint?: number): number;
   /** True if the surface there is water. */
   isWater(x: number, z: number): boolean;
   normal(x: number, z: number, out: THREE.Vector3): THREE.Vector3;

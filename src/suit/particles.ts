@@ -32,6 +32,11 @@ const SPARK_HEAD_VERT = /* glsl */ `
   varying vec4 vColor;
   uniform float uScale;
   void main() {
+    if (aColor.a <= 0.001) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
+    }
     vColor = aColor;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_PointSize = max(1.5, aSize * uScale / max(0.1, -mv.z));
@@ -143,6 +148,9 @@ export class SuitParticles {
    */
   private readonly vJet = new Uint8Array(this.vN);
   private vNext = 0;
+  private hasSparks = false;
+  private hasSteam = false;
+  private steamSeedDirty = false;
   private readonly steam: THREE.Points;
 
   private readonly _v = new THREE.Vector3();
@@ -256,11 +264,15 @@ export class SuitParticles {
   }
 
   private spawnSpark(at: THREE.Vector3, dir: THREE.Vector3 | null, flash = false): void {
+    this.hasSparks = true;
     const k = this.sNext;
     this.sNext = (this.sNext + 1) % this.sN;
-    this.sPos.set([at.x, at.y, at.z], k * 3);
+    const k3 = k * 3;
+    this.sPos[k3] = at.x;
+    this.sPos[k3 + 1] = at.y;
+    this.sPos[k3 + 2] = at.z;
     if (flash) {
-      this.sVel.fill(0, k * 3, k * 3 + 3);
+      this.sVel[k3] = this.sVel[k3 + 1] = this.sVel[k3 + 2] = 0;
       this.sMax[k] = this.sLife[k] = 0.07;
       this.sSize[k] = 0.07;
       this.sBounce[k] = 9;
@@ -273,7 +285,9 @@ export class SuitParticles {
     const speed = fast ? 1.6 + Math.random() * 2.2 : 0.5 + Math.random() * 0.8;
     v.multiplyScalar(speed);
     v.y += 0.5;
-    this.sVel.set([v.x, v.y, v.z], k * 3);
+    this.sVel[k3] = v.x;
+    this.sVel[k3 + 1] = v.y;
+    this.sVel[k3 + 2] = v.z;
     this.sMax[k] = this.sLife[k] = fast ? 0.35 + Math.random() * 0.45 : 0.6 + Math.random() * 0.5;
     this.sSize[k] = fast ? 0.006 + Math.random() * 0.006 : 0.011 + Math.random() * 0.006;
     this.sBounce[k] = 0;
@@ -286,11 +300,18 @@ export class SuitParticles {
    */
   trail(at: THREE.Vector3, drift: THREE.Vector3): void {
     if (this.muted) return;
+    this.hasSteam = true;
+    this.steamSeedDirty = true;
     const k = this.vNext;
     this.vNext = (this.vNext + 1) % this.vN;
+    const k3 = k * 3;
     this.vJet[k] = 2;
-    this.vPos.set([at.x + (Math.random() - 0.5) * 0.004, at.y + (Math.random() - 0.5) * 0.004, at.z + (Math.random() - 0.5) * 0.004], k * 3);
-    this.vVel.set([drift.x + (Math.random() - 0.5) * 0.06, drift.y + (Math.random() - 0.5) * 0.06, drift.z + (Math.random() - 0.5) * 0.06], k * 3);
+    this.vPos[k3] = at.x + (Math.random() - 0.5) * 0.004;
+    this.vPos[k3 + 1] = at.y + (Math.random() - 0.5) * 0.004;
+    this.vPos[k3 + 2] = at.z + (Math.random() - 0.5) * 0.004;
+    this.vVel[k3] = drift.x + (Math.random() - 0.5) * 0.06;
+    this.vVel[k3 + 1] = drift.y + (Math.random() - 0.5) * 0.06;
+    this.vVel[k3 + 2] = drift.z + (Math.random() - 0.5) * 0.06;
     this.vMax[k] = this.vLife[k] = 1.8 + Math.random() * 0.8;
     this.vSize0[k] = 0.016 + Math.random() * 0.01;
     this.vSize[k] = this.vSize0[k];
@@ -300,16 +321,23 @@ export class SuitParticles {
   }
 
   private spawnSteam(at: THREE.Vector3, dir: THREE.Vector3 | null, jet = false): void {
+    this.hasSteam = true;
+    this.steamSeedDirty = true;
     const k = this.vNext;
     this.vNext = (this.vNext + 1) % this.vN;
+    const k3 = k * 3;
     const v = this._v.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
     if (dir) v.multiplyScalar(jet ? 0.12 : 0.35).add(dir).normalize();
     // Jet leaves the vent fast, the air brakes it within a few tenths
     // (a pressure jet leaves much faster and carries its line further)
     v.multiplyScalar(jet ? 2.0 + Math.random() * 1.2 : 1.1 + Math.random() * 1.0);
     this.vJet[k] = jet ? 1 : 0;
-    this.vPos.set([at.x, at.y, at.z], k * 3);
-    this.vVel.set([v.x, v.y, v.z], k * 3);
+    this.vPos[k3] = at.x;
+    this.vPos[k3 + 1] = at.y;
+    this.vPos[k3 + 2] = at.z;
+    this.vVel[k3] = v.x;
+    this.vVel[k3 + 1] = v.y;
+    this.vVel[k3 + 2] = v.z;
     this.vMax[k] = this.vLife[k] = 1.1 + Math.random() * 1.1;
     this.vSize0[k] = 0.03 + Math.random() * 0.03;
     this.vSize[k] = this.vSize0[k];
@@ -345,17 +373,21 @@ export class SuitParticles {
   }
 
   private updateSparks(step: number): void {
+    if (!this.hasSparks) return;
     const drag = Math.exp(-1.6 * step);
     let any = false;
     const P = this.sPos;
     const V = this.sVel;
+    const HC = this.headColor;
+    const LC = this.lineColor;
     for (let i = 0; i < this.sN; i++) {
       const c4 = i * 4;
       const l6 = i * 6;
+      const l8 = i * 8;
       if (this.sLife[i] <= 0) {
-        this.headColor[c4 + 3] = 0;
-        this.lineColor[i * 8 + 3] = 0;
-        this.lineColor[i * 8 + 7] = 0;
+        HC[c4 + 3] = 0;
+        LC[l8 + 3] = 0;
+        LC[l8 + 7] = 0;
         continue;
       }
       any = true;
@@ -387,7 +419,10 @@ export class SuitParticles {
       const g = t > 0.6 ? 0.85 + 0.15 * (t - 0.6) / 0.4 : 0.25 + 0.6 * (t / 0.6);
       const b = t > 0.75 ? 0.55 + 0.45 * (t - 0.75) / 0.25 : 0.08 + 0.4 * (t / 0.75);
       const a = this.sBounce[i] === 9 ? u : Math.sqrt(u);
-      this.headColor.set([r, g, b, a], c4);
+      HC[c4] = r;
+      HC[c4 + 1] = g;
+      HC[c4 + 2] = b;
+      HC[c4 + 3] = a;
       // Streak from the head back along the velocity
       this.linePos[l6] = P[i3];
       this.linePos[l6 + 1] = P[i3 + 1];
@@ -395,19 +430,27 @@ export class SuitParticles {
       this.linePos[l6 + 3] = P[i3] - V[i3] * STREAK_SEC;
       this.linePos[l6 + 4] = P[i3 + 1] - V[i3 + 1] * STREAK_SEC;
       this.linePos[l6 + 5] = P[i3 + 2] - V[i3 + 2] * STREAK_SEC;
-      this.lineColor.set([r, g, b, a * 0.9, r, g * 0.6, b * 0.4, 0], i * 8);
+      LC[l8] = r;
+      LC[l8 + 1] = g;
+      LC[l8 + 2] = b;
+      LC[l8 + 3] = a * 0.9;
+      LC[l8 + 4] = r;
+      LC[l8 + 5] = g * 0.6;
+      LC[l8 + 6] = b * 0.4;
+      LC[l8 + 7] = 0;
     }
+    this.hasSparks = any;
     this.heads.visible = this.streaks.visible = any;
     if (!any) return;
-    for (const [geo, names] of [
-      [this.heads.geometry, ['position', 'aSize', 'aColor']],
-      [this.streaks.geometry, ['position', 'color']],
-    ] as const) {
-      for (const n of names) (geo.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
-    }
+    (this.heads.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.heads.geometry.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+    (this.heads.geometry.getAttribute('aColor') as THREE.BufferAttribute).needsUpdate = true;
+    (this.streaks.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.streaks.geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private updateSteam(step: number): void {
+    if (!this.hasSteam) return;
     const drag = Math.exp(-3.2 * step);
     let any = false;
     const P = this.vPos;
@@ -454,17 +497,26 @@ export class SuitParticles {
       this.vAlpha[i] = trail ? Math.min(1, age * 30) * Math.pow(u, 1.6) * 1.25 : Math.min(1, age * 9) * Math.pow(u, 1.3);
       this.vRot[i] += this.vSpin[i] * step;
     }
+    this.hasSteam = any;
     this.steam.visible = any;
     if (!any) return;
     const geo = this.steam.geometry;
-    for (const n of ['position', 'aSize', 'aAlpha', 'aRot', 'aSeed']) {
-      (geo.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
+    (geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (geo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+    (geo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+    (geo.getAttribute('aRot') as THREE.BufferAttribute).needsUpdate = true;
+    if (this.steamSeedDirty) {
+      (geo.getAttribute('aSeed') as THREE.BufferAttribute).needsUpdate = true;
+      this.steamSeedDirty = false;
     }
   }
 
   clear(): void {
     this.emitters.length = 0;
     this._flashEnergy = 0;
+    this.hasSparks = false;
+    this.hasSteam = false;
+    this.steamSeedDirty = false;
     this.sLife.fill(0);
     this.vLife.fill(0);
     this.vJet.fill(0);

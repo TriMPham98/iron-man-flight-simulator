@@ -969,4 +969,10 @@ export class WeaponsFx {
     this.siloArmed = 0;
     this.lastT = Number.NaN;
   }
+
+  /** Removes the workshop-only flare point light when flying (flight has its own dynamic lights). */
+  detachLight(): void {
+    this.flareLight.intensity = 0;
+    this.group.remove(this.flareLight);
+  }
 }

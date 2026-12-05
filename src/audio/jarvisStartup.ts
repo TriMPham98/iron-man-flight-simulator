@@ -12,11 +12,6 @@ export const JARVIS_STARTUP_VOICE_ID = 'jarvis-startup';
 export const JARVIS_STARTUP_SEC = 1.254;
 
 /**
- * Peak energy of the VO (~0.21s) — orb exit bright-pulse keyframe lands here.
- */
-export const JARVIS_STARTUP_PEAK_SEC = 0.21;
-
-/**
  * Orb / gate exit duration — same wall-clock as the VO so the shrink tracks
  * the (accelerated) blip-train decrescendo.
  */

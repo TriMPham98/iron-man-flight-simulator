@@ -554,7 +554,6 @@ export function createAssemblySession(
       : assemblyComplete
         ? showcaseSpinPaused || !completeSpinActive
         : assembly.isPaused() || !assembly.isPlaying();
-    ui.setDebugPaused(paused);
     audioTimeline?.setPaused(paused);
   };
 
@@ -598,10 +597,6 @@ export function createAssemblySession(
     if (preserve) setOrbitMode('free', { preserveTarget: true });
     else setOrbitMode('complete');
     startCompleteSpinTracking();
-    ui.setReplayEnabled(true);
-    ui.setSkipEnabled(false);
-    ui.setHintVisible(true);
-    ui.fadeTitle(true);
     ui.setIntegrity('INTEGRITY 100%');
     // Status may already be SYSTEMS ONLINE / DIAGNOSTIC COMPLETE from the
     // timeline — avoid a second cyan flash; setSystemsOnline is edge-triggered.
@@ -621,10 +616,6 @@ export function createAssemblySession(
     suit.stopDiagnosticScan();
     // Keep orbit live so a mid-play drag can override the cinematic path
     setOrbitMode('free', { preserveTarget: opts?.preserveTarget });
-    ui.setReplayEnabled(false);
-    ui.setSkipEnabled(true);
-    ui.setHintVisible(false);
-    ui.fadeTitle(false);
     ui.setSystemsOnline(false);
   };
 
@@ -687,7 +678,6 @@ export function createAssemblySession(
         });
       }
     },
-    // onActivePieces omitted — overlay setDebugActivePieces is a no-op; skip O(N)/frame
     onComplete: () => {
       if (loopFullCycle) {
         // Full assembly cycle only — restart immediately, no idle spin.
@@ -702,7 +692,6 @@ export function createAssemblySession(
 
   const clearPick = () => {
     onClearPick();
-    ui.setDebugPickedPiece(null);
     ui.setReclassPick(null);
   };
 
@@ -806,10 +795,6 @@ export function createAssemblySession(
     // JARVIS re-entry + integrity drain while plates are bursting clear.
     // Do not call setIntegrity/setDebugProgress here — they would cancel the drain.
     ui.resetJarvisChrome({ softProgress: true });
-    ui.setReplayEnabled(false);
-    ui.setSkipEnabled(true);
-    ui.setHintVisible(false);
-    ui.fadeTitle(false);
     ui.setSystemsOnline(false);
     audioStop();
 
@@ -1061,10 +1046,6 @@ export function createAssemblySession(
     stopCompleteSpinTracking();
     // Keep the cinematic end pose; only reseed pivot for the next free-look.
     setOrbitMode('free', { preserveTarget: false });
-    ui.setReplayEnabled(true);
-    ui.setSkipEnabled(false);
-    ui.setHintVisible(true);
-    ui.fadeTitle(true);
     ui.setIntegrity('INTEGRITY 100%');
     ui.setStatus('SYSTEMS ONLINE', true, { scrub: true });
     ui.setDebugProgress(1);
@@ -1104,10 +1085,6 @@ export function createAssemblySession(
     } else {
       controls.target.copy(lookTarget);
     }
-    ui.setReplayEnabled(false);
-    ui.setSkipEnabled(true);
-    ui.setHintVisible(false);
-    ui.fadeTitle(false);
 
     const p = assembly.getProgress();
     const pct = Math.round(p * 100);
@@ -1165,14 +1142,6 @@ export function createAssemblySession(
     syncDebugPauseLabel();
     applyScrubUiAtTime(gsapT);
   };
-
-  ui.onReplay(() => {
-    startSequence();
-  });
-
-  ui.onSkip(() => {
-    skipToEnd();
-  });
 
   ui.onDirectorModeChange((enabled) => {
     if (!enabled) {

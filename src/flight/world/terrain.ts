@@ -143,7 +143,8 @@ const ALBEDO = /* glsl */ `
   vec2 xz = vTerrainPos.xz;
   float hgt = vTerrainPos.y;
   float slopeDetail;
-  vec3 wN = terrainNormal(xz, hgt, slopeDetail);
+  vec4 bed;
+  vec3 wN = terrainNormal(xz, hgt, slopeDetail, bed);
   float viewD = length(vTerrainPos - cameraPosition);
   // Close-up detail (grain, micro relief, triplanar cliffs) fades out with
   // distance and is skipped outright beyond it: far pixels stay cheap.
@@ -208,29 +209,32 @@ const ALBEDO = /* glsl */ `
   // Brush stipple close up: the cover is clumps, not paint
   veg *= mix(1.0, 0.74 + 0.52 * grain, near * (0.4 + 0.6 * scrubK));
 
-  // Rock: grey-brown with crisp strata in the cliffs, lighter sandstone on the coast
-  float strata = 0.5 + 0.5 * sin(hgt * 0.42 + mid * 9.0 + m1 * 14.0);
-  float strataFine = 0.5 + 0.5 * sin(hgt * 1.15 + mid * 14.0 - m2 * 9.0);
-  float strataBand = smoothstep(0.22, 0.82, strata * 0.68 + strataFine * 0.32);
-  vec3 rock = mix(vec3(0.15, 0.135, 0.12), vec3(0.38, 0.32, 0.26), strataBand * 0.68 + grain * 0.32);
-  rock = mix(rock, vec3(0.47, 0.38, 0.28), smoothstep(110.0, 20.0, hgt) * 0.75);
-  // Crisp strata relief and dark seepage streaks down cliff faces (skipped on distant hazy ridges)
-  if (steep > 0.0) {
-    rock *= mix(1.0, 0.78 + 0.38 * strataBand, steep);
-    float seepReach = 1.0 - smoothstep(1400.0, 2200.0, viewD);
-    if (seepReach > 0.0) {
-      rock *= 1.0 - 0.28 * smoothstep(0.55, 0.8, tone(vec2(xz.x * 3.0 + xz.y, hgt * 0.15), 90.0)) * steep * seepReach;
-    }
-  }
-  // Higher up the range the cover thins to rock and dust
-  veg = mix(veg, mix(rock, grass, 0.45), smoothstep(700.0, 1250.0, hgt + mid * 160.0));
-
   float rockK = smoothstep(0.32, 0.56, slope + (grain - 0.5) * 0.16 + slopeDetail * 0.12);
-  vec3 col = mix(veg, rock, rockK);
+  float highRockK = smoothstep(700.0, 1250.0, hgt + mid * 160.0);
+  float strataBand = 0.0;
+  vec3 col = veg;
+  if (rockK > 0.001 || highRockK > 0.001) {
+    // Rock: grey-brown with crisp strata in the cliffs, lighter sandstone on the coast
+    float strata = 0.5 + 0.5 * sin(hgt * 0.42 + mid * 9.0 + m1 * 14.0);
+    float strataFine = 0.5 + 0.5 * sin(hgt * 1.15 + mid * 14.0 - m2 * 9.0);
+    strataBand = smoothstep(0.22, 0.82, strata * 0.68 + strataFine * 0.32);
+    vec3 rock = mix(vec3(0.15, 0.135, 0.12), vec3(0.38, 0.32, 0.26), strataBand * 0.68 + grain * 0.32);
+    rock = mix(rock, vec3(0.47, 0.38, 0.28), smoothstep(110.0, 20.0, hgt) * 0.75);
+    // Crisp strata relief and dark seepage streaks down cliff faces (skipped on distant hazy ridges)
+    if (steep > 0.0) {
+      rock *= mix(1.0, 0.78 + 0.38 * strataBand, steep);
+      float seepReach = 1.0 - smoothstep(1400.0, 2200.0, viewD);
+      if (seepReach > 0.0) {
+        rock *= 1.0 - 0.28 * smoothstep(0.55, 0.8, tone(vec2(xz.x * 3.0 + xz.y, hgt * 0.15), 90.0)) * steep * seepReach;
+      }
+    }
+    // Higher up the range the cover thins to rock and dust
+    vec3 highVeg = mix(veg, mix(rock, grass, 0.45), highRockK);
+    col = mix(highVeg, rock, rockK);
+  }
 
   // The drive's verge: compacted gravel off the curb, then a cleared strip
-  // of short dry grass before the cover closes in
-  vec4 bed = roadBed(xz);
+  // of short dry grass before the cover closes in (bed already sampled in terrainNormal)
   if (bed.z < 30.0) {
     float d = bed.z + (grain - 0.5) * 0.9 + (fine - 0.5) * 1.4;
     vec3 gravel = mix(vec3(0.34, 0.3, 0.24), vec3(0.46, 0.4, 0.31), grain) * (0.9 + 0.2 * fine);
@@ -321,6 +325,10 @@ export class Terrain {
   private readonly halfNear: THREE.InstancedBufferGeometry;
   private readonly halfFar: THREE.InstancedBufferGeometry;
   private readonly quarter: THREE.InstancedBufferGeometry;
+  private readonly fullAttr: THREE.InstancedBufferAttribute;
+  private readonly halfNearAttr: THREE.InstancedBufferAttribute;
+  private readonly halfFarAttr: THREE.InstancedBufferAttribute;
+  private readonly quarterAttr: THREE.InstancedBufferAttribute;
   private readonly root: Node;
   private readonly ranges: number[] = [];
   private readonly frustum = new THREE.Frustum();
@@ -350,6 +358,10 @@ export class Terrain {
     this.halfNear = patchGeometry(CELLS / 2);
     this.halfFar = patchGeometry(CELLS / 2);
     this.quarter = patchGeometry(CELLS / 4);
+    this.fullAttr = this.full.getAttribute('aPatch') as THREE.InstancedBufferAttribute;
+    this.halfNearAttr = this.halfNear.getAttribute('aPatch') as THREE.InstancedBufferAttribute;
+    this.halfFarAttr = this.halfFar.getAttribute('aPatch') as THREE.InstancedBufferAttribute;
+    this.quarterAttr = this.quarter.getAttribute('aPatch') as THREE.InstancedBufferAttribute;
     this.uniforms = {
       ...field.uniforms,
       ...atmosphere,
@@ -468,10 +480,9 @@ export class Terrain {
 
   private add(n: Node, lod: number, child: boolean, ox = n.x, oz = n.z): void {
     const far = lod >= 4;
-    const geo = far ? (child ? this.quarter : this.halfFar) : child ? this.halfNear : this.full;
+    const attr = far ? (child ? this.quarterAttr : this.halfFarAttr) : child ? this.halfNearAttr : this.fullAttr;
     const count = far ? (child ? this.quarterCount : this.halfFarCount) : child ? this.halfNearCount : this.fullCount;
     if (count >= MAX_PATCHES) return;
-    const attr = geo.getAttribute('aPatch') as THREE.InstancedBufferAttribute;
     // Far rings (lod >= 4) step to 2x coarser vertex spacing; near/mid rings keep full density for crisp coasts & ridges
     const spacing = (LEAF * 2 ** lod) / (far ? CELLS / 2 : CELLS);
     attr.setXYZW(count, ox, oz, spacing, lod);

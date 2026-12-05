@@ -34,6 +34,13 @@ export function createWeaponReticles(camera: THREE.Camera) {
     return m;
   };
 
+  let layerW = layer.clientWidth || window.innerWidth;
+  let layerH = layer.clientHeight || window.innerHeight;
+  window.addEventListener('resize', () => {
+    layerW = layer.clientWidth || window.innerWidth;
+    layerH = layer.clientHeight || window.innerHeight;
+  });
+
   const hide = () => {
     if (!shown) return;
     shown = false;
@@ -46,9 +53,13 @@ export function createWeaponReticles(camera: THREE.Camera) {
         hide();
         return;
       }
+      if (!shown) {
+        layerW = layer.clientWidth || window.innerWidth;
+        layerH = layer.clientHeight || window.innerHeight;
+      }
       shown = true;
-      const w = layer.clientWidth;
-      const h = layer.clientHeight;
+      const w = layerW;
+      const h = layerH;
       const seen = new Set<string>();
       for (const t of targets) {
         seen.add(t.id);

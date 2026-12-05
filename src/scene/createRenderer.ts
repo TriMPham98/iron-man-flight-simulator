@@ -51,7 +51,3 @@ export function createRenderer(
 
   return renderer;
 }
-
-export function getViewportSize(): { width: number; height: number } {
-  return { width: window.innerWidth, height: window.innerHeight };
-}

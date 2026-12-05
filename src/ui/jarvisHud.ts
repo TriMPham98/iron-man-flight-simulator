@@ -19,11 +19,6 @@ export const JARVIS_LEAVE_MS = 520;
 export const JARVIS_DISMISS_MS = JARVIS_ONLINE_HOLD_MS;
 
 /**
- * Integrity threshold treated as “assembly done”.
- */
-export const JARVIS_HANDOFF_INTEGRITY = 0.999;
-
-/**
  * True only for the final suit-complete status line.
  * Intermediate beats like "ARC REACTOR ONLINE", "REPULSORS ONLINE",
  * "J.A.R.V.I.S. ONLINE", and the power-wave "SYSTEMS ONLINE — ARC STABLE…"

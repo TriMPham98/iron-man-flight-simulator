@@ -102,5 +102,3 @@ export function createFrameStats() {
     },
   };
 }
-
-export type FrameStats = ReturnType<typeof createFrameStats>;

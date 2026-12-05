@@ -248,4 +248,4 @@ export class FloorHatches {
   }
 }
 
-export { SuitParticles, type BurstKind } from './particles';
+export { SuitParticles } from './particles';

@@ -123,6 +123,7 @@ export class GVaporFx {
   private readonly threads: Thread[] = [];
   private time = 0;
   private level = 0;
+  private lastHotTime = -1;
   private readonly _o = new THREE.Vector3();
   private readonly _x = new THREE.Vector3();
   private readonly _y = new THREE.Vector3();
@@ -236,6 +237,17 @@ export class GVaporFx {
     // Comes on as the load does, but lets go quick when it's off
     this.level += (goal - this.level) * (1 - Math.exp(-dt / (goal > this.level ? 0.12 : 0.08)));
     const k = this.level;
+    if (k < 0.005 && this.lastHotTime >= 0 && t - this.lastHotTime > THREAD_LIFE) {
+      this.sheet.visible = false;
+      for (const th of this.threads) {
+        th.mesh.visible = false;
+        th.n = 0;
+      }
+      this.lastHotTime = -1;
+      return;
+    }
+    if (k < 0.005 && this.lastHotTime < 0) return;
+    if (k >= 0.005) this.lastHotTime = t;
 
     // Sheet: on the chest bone
     const flick = 0.75 + 0.15 * Math.sin(t * 19.0) * Math.sin(t * 6.1 + 0.7) + 0.1 * Math.sin(t * 37.0 + 1.9);
@@ -295,6 +307,12 @@ export class GVaporFx {
       th.mesh.visible = any && m > 1;
       if (!th.mesh.visible) continue;
       th.geo.setDrawRange(0, (m - 1) * 6);
+      pos.clearUpdateRanges();
+      pos.addUpdateRange(0, m * 6);
+      age.clearUpdateRanges();
+      age.addUpdateRange(0, m * 2);
+      kk.clearUpdateRanges();
+      kk.addUpdateRange(0, m * 2);
       pos.needsUpdate = age.needsUpdate = kk.needsUpdate = true;
     }
   }

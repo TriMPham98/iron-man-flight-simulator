@@ -274,20 +274,6 @@ export function strut(a: THREE.Vector3, b: THREE.Vector3, wa: number, da: number
   return mergeGeometries(parts)!;
 }
 
-/** Paints every vertex of a geometry (for parts merged before batching). */
-export function paint(g: THREE.BufferGeometry, color: THREE.ColorRepresentation, glow = 0): THREE.BufferGeometry {
-  const geo = g.index ? g.toNonIndexed() : g;
-  const n = geo.getAttribute('position').count;
-  const c = new THREE.Color(color);
-  const col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
-  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  geo.setAttribute('glow', new THREE.BufferAttribute(new Float32Array(n).fill(glow), 1));
-  for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color' && k !== 'glow') geo.deleteAttribute(k);
-  if (!geo.getAttribute('normal')) geo.computeVertexNormals();
-  return geo;
-}
-
 /** Arc-length positions along an outline's segments: calls fn every `step` metres. */
 export function alongOutline(o: Outline, step: number, fn: (p: THREE.Vector2, n: THREE.Vector2, i: number) => void, phase = 0): void {
   let acc = phase;

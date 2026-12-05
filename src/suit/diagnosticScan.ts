@@ -2,9 +2,6 @@ import * as THREE from 'three';
 import { COLORS } from '../utils/colors';
 import { SUIT_GROUND_CLEARANCE } from './loadSuitModel';
 
-/** Wall-clock length of the post-assembly diagnostic pass. */
-export const DIAGNOSTIC_SCAN_SEC = 4.35;
-
 /** Edge angle threshold for armor plate outlines (degrees). */
 const EDGE_THRESHOLD_DEG = 22;
 

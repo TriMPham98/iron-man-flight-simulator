@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FLIGHT_CHECK_END, FLIGHT_CHECK_STEPS, HOVER_HOLD, type FlapId, type FlightCheckFrame } from '../animation/flightCheck';
 import type { LimbOffsets } from '../suit/rigPose';
-import { ROOF_IRIS_R, ROOF_IRIS_SEC, SHAFT_H } from '../workshop/roofIris';
+import { ROOF_IRIS_R, ROOF_IRIS_SEC } from '../workshop/roofIris';
 
 /**
  * The launch out of the workshop, as pure functions of the seconds since
@@ -367,6 +367,3 @@ const _s = new THREE.Spherical();
 const _sa = new THREE.Spherical();
 const _sb = new THREE.Spherical();
 const _cut = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 0 };
-
-/** Top of the shaft (world y) above a ceiling at `ceilingY`. */
-export const shaftTop = (ceilingY: number) => ceilingY + SHAFT_H;

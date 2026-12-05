@@ -25,7 +25,6 @@ export type SimEventKind =
   | 'boostStart'
   | 'boostEnd'
   | 'freefall'
-  | 'flapServo'
   // Weapons
   | 'repulsorCharge'
   | 'repulsorFire'
@@ -57,13 +56,10 @@ export type SimEventKind =
   // World
   | 'explosion'
   | 'bigExplosion'
-  | 'treeCut'
-  | 'treeFall'
   | 'hitArmor'
   | 'ricochet'
   | 'enemyFire'
   | 'enemyMissile'
-  | 'missileWarning'
   | 'missileDecoyed'
   | 'droneFlyby'
   | 'kill'

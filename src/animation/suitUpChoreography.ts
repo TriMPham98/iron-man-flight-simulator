@@ -1011,25 +1011,55 @@ export function shakeOffset(
   return [x, y, z, lx, ly, roll];
 }
 
+interface CameraChannels {
+  ts: number[];
+  az: number[];
+  r: number[];
+  y: number[];
+  lx: number[];
+  ly: number[];
+  lz: number[];
+  fov: number[];
+}
+
+const cameraChannelCache = new WeakMap<SuitUpPlan, CameraChannels>();
+
+function cameraChannels(plan: SuitUpPlan): CameraChannels {
+  let c = cameraChannelCache.get(plan);
+  if (!c) {
+    const keys = plan.camera;
+    c = {
+      ts: keys.map((k) => k.t),
+      az: keys.map((k) => k.az),
+      r: keys.map((k) => k.r),
+      y: keys.map((k) => k.y),
+      lx: keys.map((k) => k.look[0]),
+      ly: keys.map((k) => k.look[1]),
+      lz: keys.map((k) => k.look[2]),
+      fov: keys.map((k) => k.fov),
+    };
+    cameraChannelCache.set(plan, c);
+  }
+  return c;
+}
+
 /** Pure: cinematic camera pose at a seed time (shake included). */
 export function evaluateCamera(plan: SuitUpPlan, t: number, shake = true): CameraPose {
-  const keys = plan.camera;
-  const ts = keys.map((k) => k.t);
-  const ch = (f: (k: CameraKey) => number) => monotoneCubic(ts, keys.map(f), t);
-  const az = (ch((k) => k.az) * Math.PI) / 180;
-  const r = ch((k) => k.r);
-  const lx = ch((k) => k.look[0]);
-  const ly = ch((k) => k.look[1]);
-  const lz = ch((k) => k.look[2]);
+  const ch = cameraChannels(plan);
+  const az = (monotoneCubic(ch.ts, ch.az, t) * Math.PI) / 180;
+  const r = monotoneCubic(ch.ts, ch.r, t);
+  const lx = monotoneCubic(ch.ts, ch.lx, t);
+  const ly = monotoneCubic(ch.ts, ch.ly, t);
+  const lz = monotoneCubic(ch.ts, ch.lz, t);
   const [sx, sy, sz, slx, sly, roll] = shake ? shakeOffset(plan.shakes, t) : [0, 0, 0, 0, 0, 0];
   return {
     x: lx + Math.sin(az) * r + sx,
-    y: ch((k) => k.y) + sy,
+    y: monotoneCubic(ch.ts, ch.y, t) + sy,
     z: lz + Math.cos(az) * r + sz,
     lx: lx + slx,
     ly: ly + sly,
     lz,
-    fov: ch((k) => k.fov),
+    fov: monotoneCubic(ch.ts, ch.fov, t),
     roll,
   };
 }
