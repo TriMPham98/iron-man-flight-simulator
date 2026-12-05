@@ -10,12 +10,17 @@ export interface SceneLights {
   kick: THREE.DirectionalLight;
   /** Cool rear fill — illuminates back plates when orbiting behind the suit. */
   back: THREE.DirectionalLight;
+  /** Reactive cyan chest/face fill driven by arc reactor + eyes power (always in scene, 0 when off). */
+  reactor: THREE.PointLight;
+  /** Transient warm orange flash driven by clamp / rivet spark bursts (always in scene, 0 when idle). */
+  spark: THREE.PointLight;
   group: THREE.Group;
 }
 
 /**
- * Steady hangar lighting — never ramps with suit systems.
- * Suit glow is emissive on the mesh only (see systemsGlow / Suit).
+ * Hangar lighting rig + two pre-mounted reactive point lights (reactor bounce
+ * and spark flash). Keeping both in the scene at intensity 0 avoids any
+ * mid-sequence shader recompilation.
  */
 export function createLights(): SceneLights {
   const group = new THREE.Group();
@@ -65,6 +70,16 @@ export function createLights(): SceneLights {
   backWarm.position.set(-2.4, 2.2, -4.5);
   group.add(backWarm);
 
+  // Reactive cyan bounce from the arc reactor & eyes onto chest/jaw/robot arms
+  const reactor = new THREE.PointLight(0x7beeff, 0, 4.4, 2);
+  reactor.position.set(0, 1.38, 0.42);
+  group.add(reactor);
+
+  // Transient warm spark-flash light placed at the latest clamp / rivet strike
+  const spark = new THREE.PointLight(0xffaa52, 0, 3.8, 2);
+  spark.position.set(0, 1.2, 0.3);
+  group.add(spark);
+
   return {
     ambient,
     hemi,
@@ -74,6 +89,8 @@ export function createLights(): SceneLights {
     front,
     kick,
     back,
+    reactor,
+    spark,
     group,
   };
 }

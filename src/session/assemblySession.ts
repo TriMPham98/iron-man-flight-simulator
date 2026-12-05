@@ -13,6 +13,7 @@ import type { SuitUpPlan } from '../animation/suitUpChoreography';
 import type { Workshop } from '../workshop/Workshop';
 import { diagnosticStatusForProgress } from '../suit/diagnosticScan';
 import { evaluateFlightCheck, FLIGHT_CHECK_STEPS } from '../animation/flightCheck';
+import { blendFlightCheck } from '../transition/launchProfile';
 import { createCuePlayer, doffCues, doffOpeningCues, doffPrepCues, flightCues, redeployCues, type SfxCue } from '../audio/actionSfx';
 import {
   applyDoff,
@@ -192,7 +193,13 @@ export interface AssemblySession {
    * boots burning at least `burn`; `fx` is the effects clock (flicker).
    * The check's sounds fire as its clock plays on.
    */
-  poseLaunch: (t: number, climb: number, burn: number, fx: number) => void;
+  poseLaunch: (
+    t: number,
+    climb: number,
+    burn: number,
+    fx: number,
+    abortBlend?: { from: number; u: number },
+  ) => void;
 }
 
 /**
@@ -290,6 +297,7 @@ export function createAssemblySession(
    * exits orbit from a known frame (no FP drift into the hangar pull).
    */
   const applyHeroEndCam = () => {
+    camera.up.set(0, 1, 0);
     camera.position.copy(_heroPos);
     lookTarget.copy(_heroLook);
     controls.target.copy(lookTarget);
@@ -305,6 +313,7 @@ export function createAssemblySession(
    * never hard-snaps the lens.
    */
   const applyOpenWideCam = () => {
+    camera.up.set(0, 1, 0);
     camera.position.copy(_openWidePos);
     lookTarget.copy(_openWideLook);
     controls.target.copy(lookTarget);
@@ -423,6 +432,7 @@ export function createAssemblySession(
       camera.fov = HERO_END_CAM.fov;
       camera.updateProjectionMatrix();
     }
+    camera.up.set(0, 1, 0);
     camera.lookAt(lookTarget);
     controls.target.copy(lookTarget);
   };
@@ -1345,16 +1355,20 @@ export function createAssemblySession(
     },
     refreshHintCopy,
     flightCheckTime: () => (assemblyComplete && completeSpinActive ? completeSpinT : null),
-    poseLaunch: (t, climb, burn, fx) => {
+    poseLaunch: (t, climb, burn, fx, abortBlend) => {
       if (orbitScanArmed) stopOrbitDiagnostic();
-      const f = evaluateFlightCheck(t);
+      const target = evaluateFlightCheck(t);
+      const f =
+        abortBlend && abortBlend.u < 1
+          ? blendFlightCheck(evaluateFlightCheck(abortBlend.from), target, abortBlend.u)
+          : target;
       f.pose.lift = (f.pose.lift ?? 0) + climb;
       f.thrusters = Math.max(f.thrusters, burn);
       f.thrusterL = Math.max(f.thrusterL, burn);
       f.thrusterR = Math.max(f.thrusterR, burn);
       suit.setFlightCheck(f, fx);
       // The check's own sounds as it plays on (a seek onto it starts the run clean)
-      cues.between(flightSfx, lastFlightT, t);
+      if (!abortBlend || abortBlend.u >= 1) cues.between(flightSfx, lastFlightT, t);
       lastFlightT = t;
       workshop?.prepareDoff(Math.max(0, (t - DOFF_PREP_FROM) / (SHOWCASE_TURN_SEC - DOFF_PREP_FROM)));
     },

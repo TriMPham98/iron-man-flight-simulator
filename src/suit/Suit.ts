@@ -242,11 +242,18 @@ export class Suit {
     }
 
     this.hologramMat.uniforms.uReveal.value = frame.hologramReveal;
+    this.hologramMat.uniforms.uClipBelow.value = frame.hologramClipBelow ?? -0.2;
     this.hologramMat.uniforms.uOpacity.value = frame.hologramOpacity;
     this.hologram.visible =
       !frame.final && frame.hologramOpacity > 0.003 && frame.hologramReveal > 0;
     this.overlay.update(frame.final ? 0 : frame.rigOpacity);
     this.hatches.setOpen(frame.hatch);
+    const sealPulse = frame.sealPulse ?? 0;
+    if (sealPulse > 0.005) {
+      this.systemVisuals = { rimColor: 0x7beeff, rimStrength: sealPulse * 0.42 };
+    } else if (this.reactorMode === 'BALANCED' && !this.overchargeActive && this.shieldFlash <= 0.005 && this.systemVisuals.rimStrength) {
+      this.systemVisuals = {};
+    }
     this.setSystemsPower(frame.systems);
   }
 
@@ -344,13 +351,33 @@ export class Suit {
   /** Fire a spark / steam burst at a bone-carried bind-space point. */
   emitBurst(b: FxBurst): void {
     const spec = boneSpec(b.bone);
-    this._bm.multiplyMatrices(this.modelInv, this.rig.bones[b.bone].matrixWorld);
-    this._v
-      .set(b.at[0] - spec.head[0], b.at[1] - spec.head[1], b.at[2] - spec.head[2])
-      .applyMatrix4(this._bm);
+    const bone = this.rig.bones[b.bone];
+    const sample = (out: THREE.Vector3) => {
+      this._bm.multiplyMatrices(this.modelInv, bone.matrixWorld);
+      out
+        .set(b.at[0] - spec.head[0], b.at[1] - spec.head[1], b.at[2] - spec.head[2])
+        .applyMatrix4(this._bm);
+    };
+    sample(this._v);
     const dir = b.dir ? this._dir.set(b.dir[0], b.dir[1], b.dir[2]).normalize() : undefined;
-    // Suit vents fire as pressure jets along their vent direction
-    this.particles.burst(b.kind, this._v, b.count, dir, { jet: b.kind === 'steam' });
+    // Suit vents fire as pressure jets along their vent direction and track the bone
+    const isSteam = b.kind === 'steam';
+    this.particles.burst(b.kind, this._v, b.count, dir, {
+      jet: isSteam,
+      anchor: isSteam ? sample : undefined,
+    });
+  }
+
+  /** Latest decaying spark-flash intensity (0–1.6) and its world-space position. */
+  sparkFlash(outWorldPos: THREE.Vector3): number {
+    const energy = this.particles.flashState(outWorldPos);
+    if (energy > 0) outWorldPos.applyMatrix4(this.model.matrixWorld);
+    return energy;
+  }
+
+  /** Arc reactor world position (pushed slightly forward off the chest plate). */
+  reactorWorldPoint(out: THREE.Vector3): THREE.Vector3 {
+    return this.boneWorldPoint('chest', [0, 1.38, 0.28], out);
   }
 
   clearFx(): void {
@@ -649,6 +676,7 @@ export class Suit {
     setFitFx(this.finalMesh.material as THREE.Material, NO_CUT);
     this.hologram.visible = false;
     this.hologramMat.uniforms.uReveal.value = 0;
+    this.hologramMat.uniforms.uClipBelow.value = -0.2;
     this.overlay.update(0);
     this.hatches.setOpen(0);
     if (this.restFrame) this.placePieces(this.restFrame.pieces);

@@ -13,9 +13,18 @@ export interface SuitPose {
   chestRecoil: number;
   /** Head pitch in radians (− = chin up). */
   headPitch: number;
+  /** Head yaw in radians (+ = turn to the suit's left). */
+  headYaw?: number;
+  /** Breathing phase −1…1 (chest swell, shoulders, a settling head). */
+  breath?: number;
+  /** Impact shock-absorption crouch 0–1 (softens knees/hips, lowers COM slightly, soles stay flat). */
+  crouch?: number;
   /** Wrist extension, 0–1 (repulsor "stop" gesture). */
   wristL: number;
   wristR: number;
+  /** Uniform finger curl per hand (0 = neutral, + = fist, − = splayed); overridden by `fingersL`/`fingersR`. */
+  fingerCurlL?: number;
+  fingerCurlR?: number;
 }
 
 /**
@@ -23,8 +32,6 @@ export interface SuitPose {
  * 0, so suit-up poses never carry them).
  */
 export interface FlightPose extends SuitPose {
-  /** Head yaw in radians (+ = turn to the suit's left). */
-  headYaw?: number;
   /** Whole-suit hover above the platform (m) — thruster test. */
   lift?: number;
   /**
@@ -36,8 +43,6 @@ export interface FlightPose extends SuitPose {
   /** In-flight drift off the pad centre (m, model space). */
   driftX?: number;
   driftZ?: number;
-  /** Breathing phase −1…1 (chest swell, shoulders, a settling head). */
-  breath?: number;
   /** Head tilt in radians (+ = ear toward the suit's left shoulder). */
   headRoll?: number;
   /** Additive limb offsets (rad) for live balance in flight. */
@@ -239,18 +244,21 @@ export function applyPose(rig: SuitRig, pose: FlightPose): void {
       s * (WRIST_EXTENSION * wrist - STANCE_WRIST * st),
     ]);
     const legs = STANCE_LEG_SPREAD * st - LEGS_IN * (pose.legsIn ?? 0) + o('hipOut');
-    setAxisAngles(b[`thigh.${side}`], [_Z, s * legs], [_X, -o('hip')]);
-    setAxisAngles(b[`shin.${side}`], [_X, o('knee')]);
+    const cr = pose.crouch ?? 0;
+    const knee = o('knee') + cr * 0.22;
+    const hip = o('hip') + cr * 0.11;
+    setAxisAngles(b[`thigh.${side}`], [_Z, s * legs], [_X, -hip]);
+    setAxisAngles(b[`shin.${side}`], [_X, knee]);
     // Soles stay flat on the deck unless the ankle is vectoring thrust
-    setAxisAngles(b[`foot.${side}`], [_Z, -s * legs + o('footRoll')], [_X, o('ankle') - o('knee') + o('hip')]);
+    setAxisAngles(b[`foot.${side}`], [_Z, -s * legs + o('footRoll')], [_X, o('ankle') - knee + hip]);
   }
 
-  for (const [side, curl] of [
-    ['L', pose.fingersL],
-    ['R', pose.fingersR],
+  for (const [side, curl, scalar] of [
+    ['L', pose.fingersL, pose.fingerCurlL ?? 0],
+    ['R', pose.fingersR, pose.fingerCurlR ?? 0],
   ] as const) {
     FINGERS.forEach((f, i) => {
-      const k = curl?.[i] ?? 0;
+      const k = curl ? (curl[i] ?? 0) : scalar * (i === 0 ? 0.65 : 0.85 + i * 0.05);
       const p1 = b[`${f}1.${side}` as BoneName];
       const p2 = b[`${f}2.${side}` as BoneName];
       if (Math.abs(k) < 1e-5) {
@@ -294,9 +302,10 @@ export function applyPose(rig: SuitRig, pose: FlightPose): void {
   rig.root.quaternion.multiplyQuaternions(_qa, _qb);
   if (pose.yaw) rig.root.quaternion.premultiply(_qa.setFromAxisAngle(_Y, pose.yaw));
   _p.copy(CENTRE_OF_MASS).applyQuaternion(rig.root.quaternion);
+  const crouchSink = (pose.crouch ?? 0) * 0.028;
   rig.root.position.set(
     (pose.driftX ?? 0) + CENTRE_OF_MASS.x - _p.x,
-    (pose.lift ?? 0) + CENTRE_OF_MASS.y - _p.y,
+    (pose.lift ?? 0) - crouchSink + CENTRE_OF_MASS.y - _p.y,
     (pose.driftZ ?? 0) + CENTRE_OF_MASS.z - _p.z,
   );
 }

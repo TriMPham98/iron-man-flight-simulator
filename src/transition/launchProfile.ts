@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { FLIGHT_CHECK_STEPS, HOVER_HOLD } from '../animation/flightCheck';
+import { FLIGHT_CHECK_END, FLIGHT_CHECK_STEPS, HOVER_HOLD, type FlapId, type FlightCheckFrame } from '../animation/flightCheck';
+import type { LimbOffsets } from '../suit/rigPose';
 import { ROOF_IRIS_R, ROOF_IRIS_SEC, SHAFT_H } from '../workshop/roofIris';
 
 /**
@@ -27,8 +28,10 @@ export const HOVER_TEST_AT = (FLIGHT_CHECK_STEPS.find((s) => /HOVER/.test(s.stat
 export const WAIT_MAX = 9;
 /** The dip to black before a cut (s from the click): the cut is on its darkest frame. */
 export const CUT_AT = 0.45;
-/** Check clock the cut lands on: palms set to the deck, just before the boots light. */
+/** Check clock the cut/abort lands on: palms set to the deck, just before the boots light. */
 export const CUT_TO = HOVER_TEST_AT + 0.8;
+/** Duration (s) of the zero-cut abort blend from any flight-check step into pre-hover ignition. */
+export const ABORT_BLEND_SEC = 0.65;
 /** Lens under the climbing suit, in the suit's yaw frame (from its head). */
 export const FOLLOW_REL = new THREE.Vector3(0.62, -1.7, 0.66);
 /** …looking at this far over the head. */
@@ -54,8 +57,14 @@ const ramp = (t: number, a: number, len: number) => THREE.MathUtils.clamp((t - a
 
 /** Where in the cycle the click came: the build, the check before the hover, the hover, or after it. */
 export type LaunchFrom = 'build' | 'check' | 'hover' | 'after';
-/** How the launch gets to the hover: already in it, the check played out to it, or a cut. */
-export type LaunchMode = 'now' | 'wait' | 'cut';
+/**
+ * How the launch gets to the hover:
+ * - 'now': already hovering, open roof and climb immediately
+ * - 'wait': a few seconds short of hover, plays smoothly into hover while iris opens
+ * - 'abort': zero-cut abort from any flight-check step (smoothly stows flaps/weapons into lift-off)
+ * - 'cut': mid-build or mid-doff, dips to black onto the finished suit on the pad
+ */
+export type LaunchMode = 'now' | 'wait' | 'abort' | 'cut';
 
 export interface LaunchPlan {
   /** Cycle clock at the click, and the build's length. */
@@ -65,6 +74,8 @@ export interface LaunchPlan {
   mode: LaunchMode;
   /** The cut (s from the click), or null. */
   cut: number | null;
+  /** Flight-check clock being smoothly aborted from (mode === 'abort'), or null. */
+  abortFrom: number | null;
   /** Check clock when the launch takes the suit (at the click, or on the cut), and when (s from the click). */
   check0: number;
   t0: number;
@@ -91,26 +102,48 @@ export function launchFrom(t: number, assembly: number): LaunchFrom {
 export function launchMode(t: number, assembly: number): LaunchMode {
   const check = t - assembly;
   if (check >= HOVER_HOLD[0] && check <= HOVER_HOLD[1]) return 'now';
-  return check >= HOVER_HOLD[0] - WAIT_MAX && check < HOVER_HOLD[0] ? 'wait' : 'cut';
+  if (check >= HOVER_HOLD[0] - WAIT_MAX && check < HOVER_HOLD[0]) return 'wait';
+  // Anywhere else inside the flight check: smooth zero-cut abort into lift-off
+  if (check >= 0 && check <= FLIGHT_CHECK_END) return 'abort';
+  return 'cut';
 }
 
 /**
  * The beats for a click at cycle time `from` (s), the build `assembly` s
- * long; `cut` forces a cut (the launch skipped on, mid wait).
+ * long; `skip` forces an immediate skip out of `'wait'` (zero-cut abort if
+ * inside the flight check, else a cut).
  */
-export function launchPlan(from: number, assembly: number, cut = false): LaunchPlan {
+export function launchPlan(from: number, assembly: number, skip = false): LaunchPlan {
   const kind = launchFrom(from, assembly);
-  const mode = cut ? 'cut' : launchMode(from, assembly);
+  const checkNow = from - assembly;
+  const inCheck = checkNow >= 0 && checkNow <= FLIGHT_CHECK_END;
+  const mode: LaunchMode = skip ? (inCheck ? 'abort' : 'cut') : launchMode(from, assembly);
   const t0 = mode === 'cut' ? CUT_AT : 0;
-  const check0 = mode === 'cut' ? CUT_TO : from - assembly;
+  const check0 = mode === 'cut' || mode === 'abort' ? CUT_TO : checkNow;
+  const abortFrom = mode === 'abort' ? Math.max(0, Math.min(FLIGHT_CHECK_END, checkNow)) : null;
   const ready = t0 + Math.max(0, HOVER_HOLD[0] - check0);
-  // The iris all but open as the hover settles; armed, the mast heads clear
-  // at once (the launch is on its way), else just ahead of the iris
+  // The iris all but open as the hover settles; armed/aborting, the mast heads
+  // clear at once (the launch is on its way), else just ahead of the iris
   const irisFrom = Math.max(t0 + 0.75, ready - ROOF_IRIS_SEC + 0.2);
   const masts = mode === 'cut' ? Math.max(t0 + 0.35, irisFrom - MASTS_SEC * 0.8 - 0.5) : 0.35;
   const irisOpen = irisFrom + ROOF_IRIS_SEC;
   const climb = Math.max(ready + 0.15, irisOpen - 0.55);
-  return { from, assembly, kind, mode, cut: mode === 'cut' ? CUT_AT : null, check0, t0, ready, masts, irisFrom, irisOpen, climb, swap: climb + CLIMB_SEC };
+  return {
+    from,
+    assembly,
+    kind,
+    mode,
+    cut: mode === 'cut' ? CUT_AT : null,
+    abortFrom,
+    check0,
+    t0,
+    ready,
+    masts,
+    irisFrom,
+    irisOpen,
+    climb,
+    swap: climb + CLIMB_SEC,
+  };
 }
 
 /** What the FLY button will do from cycle time `t` (shown over it). */
@@ -120,6 +153,8 @@ export function flyHint(t: number, assembly: number): string {
       return 'FLIGHT SYSTEMS READY · TAKE HER OUT';
     case 'wait':
       return 'ARMS THE LAUNCH · LIFTS OFF FROM THE HOVER';
+    case 'abort':
+      return 'STOWS CHECK SURFACES · LIFTS OFF IMMEDIATELY';
   }
   switch (launchFrom(t, assembly)) {
     case 'build':
@@ -220,12 +255,106 @@ export function workshopLens(
     const a = a0 + Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)) * wr;
     const r = THREE.MathUtils.lerp(r0, r1, wr);
     let y = THREE.MathUtils.lerp(out.pos.y, _fp.y, wy);
-    // Under the truss until it is inside the opening
-    if (r > LENS_SHAFT_R) y = Math.min(y, LENS_CEILING);
+    // Smooth radial gate under the ceiling truss: strictly <= LENS_CEILING outside
+    // LENS_SHAFT_R, releasing smoothly upward as the lens pulls inside the opening
+    const ceilGate = smooth((LENS_SHAFT_R - r) / (LENS_SHAFT_R - 0.94));
+    y = THREE.MathUtils.lerp(Math.min(y, LENS_CEILING), y, ceilGate);
     out.pos.set(Math.sin(a) * r, y, Math.cos(a) * r);
     out.look.lerp(_fl, wr);
     out.fov = THREE.MathUtils.lerp(out.fov, FOLLOW_FOV, wr);
   }
+}
+
+/**
+ * Thruster ignition & shaft-climb camera rumble, FOV acceleration kick, and
+ * 3D shaft-exit exposure/bloom ramp. Zero at rest and smooth through swap.
+ */
+export function launchFxAt(
+  p: LaunchPlan,
+  t: number,
+): { dx: number; dy: number; roll: number; fovKick: number; exposureBoost: number; bloomBoost: number } {
+  const burn = burnAt(p, t);
+  const climbU = THREE.MathUtils.clamp((t - p.climb) / CLIMB_SEC, 0, 1);
+  // Subtle engine rumble during spool & ascent, tapering smoothly right at swap
+  const env = burn * (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, climbU * 0.88 + 0.12)));
+  const amp = 0.011 * env;
+  const dx = amp * (Math.sin(t * 53) * 0.6 + Math.sin(t * 89 + 1.1) * 0.4);
+  const dy = amp * (Math.cos(t * 47 + 0.7) * 0.6 + Math.sin(t * 79 + 2.3) * 0.4);
+  const roll = 0.006 * env * Math.sin(t * 37 + 0.4);
+  // Dynamic FOV kick during peak upward climb acceleration, landing back at 0 by swap
+  const fovKick = 3.6 * Math.sin(Math.PI * climbU) * Math.sin(Math.PI * climbU);
+  // Real 3D exposure & bloom swell as the suit approaches the bright sky at the top of the shaft
+  const exitU = smooth((t - (p.swap - 0.62)) / 0.62);
+  return {
+    dx,
+    dy,
+    roll,
+    fovKick,
+    exposureBoost: exitU,
+    bloomBoost: exitU,
+  };
+}
+
+/** Smoothly blend two flight-check frames (used for zero-cut abort-to-launch). */
+export function blendFlightCheck(a: FlightCheckFrame, b: FlightCheckFrame, rawU: number): FlightCheckFrame {
+  const u = smooth(rawU);
+  if (u <= 0) return a;
+  if (u >= 1) return b;
+  const mix = (x: number | undefined, y: number | undefined) => (x ?? 0) + ((y ?? 0) - (x ?? 0)) * u;
+  const limbs: LimbOffsets = {};
+  const limbKeys = new Set([
+    ...Object.keys(a.pose.limbs ?? {}),
+    ...Object.keys(b.pose.limbs ?? {}),
+  ]) as Set<keyof LimbOffsets>;
+  for (const k of limbKeys) limbs[k] = mix(a.pose.limbs?.[k], b.pose.limbs?.[k]);
+  const mixArr = (x?: readonly number[], y?: readonly number[]) => {
+    const n = Math.max(x?.length ?? 0, y?.length ?? 0);
+    if (n === 0) return undefined;
+    return Array.from({ length: n }, (_, i) => mix(x?.[i], y?.[i]));
+  };
+  const flaps = {} as Record<FlapId, number>;
+  for (const k of Object.keys(b.flaps) as FlapId[]) flaps[k] = mix(a.flaps[k], b.flaps[k]);
+  const spin: Partial<Record<FlapId, number>> = {};
+  for (const k of new Set([...Object.keys(a.spin), ...Object.keys(b.spin)]) as Set<FlapId>) {
+    spin[k] = mix(a.spin[k], b.spin[k]);
+  }
+  return {
+    pose: {
+      stance: mix(a.pose.stance, b.pose.stance),
+      chestRecoil: mix(a.pose.chestRecoil, b.pose.chestRecoil),
+      headPitch: mix(a.pose.headPitch, b.pose.headPitch),
+      headYaw: mix(a.pose.headYaw, b.pose.headYaw),
+      headRoll: mix(a.pose.headRoll, b.pose.headRoll),
+      limbs,
+      wristL: mix(a.pose.wristL, b.pose.wristL),
+      wristR: mix(a.pose.wristR, b.pose.wristR),
+      lift: mix(a.pose.lift, b.pose.lift),
+      pitch: mix(a.pose.pitch, b.pose.pitch),
+      roll: mix(a.pose.roll, b.pose.roll),
+      driftX: mix(a.pose.driftX, b.pose.driftX),
+      driftZ: mix(a.pose.driftZ, b.pose.driftZ),
+      breath: mix(a.pose.breath, b.pose.breath),
+      legsIn: mix(a.pose.legsIn, b.pose.legsIn),
+      fingersL: mixArr(a.pose.fingersL, b.pose.fingersL),
+      fingersR: mixArr(a.pose.fingersR, b.pose.fingersR),
+    },
+    flaps,
+    spin,
+    repulsorL: mix(a.repulsorL, b.repulsorL),
+    repulsorR: mix(a.repulsorR, b.repulsorR),
+    chargeL: mix(a.chargeL, b.chargeL),
+    chargeR: mix(a.chargeR, b.chargeR),
+    lockL: mix(a.lockL, b.lockL),
+    lockR: mix(a.lockR, b.lockR),
+    siloArmed: mix(a.siloArmed, b.siloArmed),
+    trimRoll: mix(a.trimRoll, b.trimRoll),
+    trimPitch: mix(a.trimPitch, b.trimPitch),
+    thrusters: mix(a.thrusters, b.thrusters),
+    thrusterL: mix(a.thrusterL, b.thrusterL),
+    thrusterR: mix(a.thrusterR, b.thrusterR),
+    status: b.status,
+    active: true,
+  };
 }
 
 const _a = new THREE.Vector3();

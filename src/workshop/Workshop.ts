@@ -577,10 +577,10 @@ export class Workshop {
       arm.setSpindle(r.spindle);
       arm.setRecoil(recoil);
 
-      // Rivet strike sparks (live playback only)
+      // Rivet strike sparks (live playback only), sprayed along the outward surface normal
       if (seg.kind === 'tool' && live) {
         for (const s of seg.pass.timing.strikes) {
-          if (s > this.lastT && s <= t) this.suit.emitWorld('sparks', tool.pos, 12);
+          if (s > this.lastT && s <= t) this.suit.emitWorld('sparks', tool.pos, 12, this._n);
         }
       }
       this.updateMast(r.id, arm);

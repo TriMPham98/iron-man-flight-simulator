@@ -54,6 +54,8 @@ export interface CameraPose {
   ly: number;
   lz: number;
   fov: number;
+  /** Optional Dutch roll (rad) for heavy mechanical impact punches. */
+  roll?: number;
 }
 
 /** Final hero framing after the faceplate pullback (held through the tail). */

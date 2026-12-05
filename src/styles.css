@@ -4997,11 +4997,11 @@ body.fly-offered #fly-link::before {
 #flight-handoff.is-hold .ho-flare {
   opacity: 1;
 }
-/* Launch: the daylight is the shaft's own; the flare only covers the swap */
+/* Launch: real 3D exposure + bloom carry the shaft exit; the CSS flare is only a soft optical halo */
 #flight-handoff.is-launch.is-flare:not(.is-open):not(.is-hold) .ho-flare {
-  opacity: 0.82;
+  opacity: 0.44;
   transition:
-    opacity 0.6s cubic-bezier(0.5, 0, 0.75, 0.4),
+    opacity 0.55s cubic-bezier(0.5, 0, 0.75, 0.4),
     transform 0.9s cubic-bezier(0.2, 0.6, 0.3, 1);
 }
 /* Still syncing (flown before the sim had finished building): the light
@@ -5191,6 +5191,29 @@ body.fly-offered #fly-link::before {
 #flight-handoff.is-hud .ho-status {
   opacity: 1;
   transform: none;
+}
+
+/* Non-blocking early take-control prompt once the suit clears the launch pad */
+#flight-handoff .ho-engage-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 7vh;
+  transform: translate3d(-50%, 10px, 0);
+  padding: 7px 16px;
+  border: 1px solid var(--ho-cyan-dim);
+  background: rgba(4, 18, 28, 0.52);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: var(--ho-cyan);
+  text-shadow: 0 0 12px rgba(126, 232, 255, 0.65);
+  box-shadow: 0 0 20px rgba(126, 232, 255, 0.16);
+  opacity: 0;
+  transition: opacity 0.45s ease, transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+#flight-handoff.is-engage-ready .ho-engage-hint {
+  opacity: 0.92;
+  transform: translate3d(-50%, 0, 0);
 }
 
 /* One bright scan line down the visor as the HUD boots */

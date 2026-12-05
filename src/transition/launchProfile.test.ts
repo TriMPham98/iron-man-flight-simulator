@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { HOVER_HEIGHT, HOVER_HOLD } from '../animation/flightCheck';
+import { evaluateFlightCheck, FLIGHT_CHECK_END, HOVER_HEIGHT, HOVER_HOLD } from '../animation/flightCheck';
 import { ROOF_IRIS_R } from '../workshop/roofIris';
 import { ROOM_HEIGHT } from '../workshop/workshopEnvironment';
 import {
+  ABORT_BLEND_SEC,
+  blendFlightCheck,
   checkAt,
   CLIMB_EXIT_V,
   climbAt,
@@ -13,6 +15,7 @@ import {
   CUT_AT,
   CUT_TO,
   cycleAt,
+  launchFxAt,
   launchMode,
   launchPlan,
   LENS_CEILING,
@@ -34,7 +37,10 @@ describe('launch profile', () => {
       expect(cycleAt(p, 0)).toBeCloseTo(from, 6);
       if (p.mode === 'now') expect(p.ready).toBe(0);
       else if (p.mode === 'wait') expect(p.ready).toBeLessThanOrEqual(WAIT_MAX);
-      else expect(p.cut).toBe(CUT_AT);
+      else if (p.mode === 'abort') {
+        expect(p.cut).toBeNull();
+        expect(p.abortFrom).not.toBeNull();
+      } else expect(p.cut).toBe(CUT_AT);
       const at = checkAt(p, p.ready);
       expect(at).toBeGreaterThanOrEqual(HOVER_HOLD[0] - 1e-6);
       expect(at).toBeLessThanOrEqual(HOVER_HOLD[1] + 1e-6);
@@ -110,13 +116,14 @@ describe('launch profile', () => {
     expect(Math.hypot(FOLLOW_REL.x, FOLLOW_REL.z)).toBeLessThan(ROOF_IRIS_R - 0.2);
   });
 
-  it('never runs the cycle fast: waits on the check near the hover, cuts from further out', () => {
+  it('uses zero-cut abort anywhere in the flight check, wait near hover, and cut only outside the check', () => {
     expect(launchMode(BUILD - 1, BUILD)).toBe('cut');
-    expect(launchMode(BUILD + HOVER_HOLD[0] - WAIT_MAX - 0.5, BUILD)).toBe('cut');
+    expect(launchMode(BUILD + HOVER_HOLD[0] - WAIT_MAX - 0.5, BUILD)).toBe('abort');
     expect(launchMode(BUILD + HOVER_HOLD[0] - 1, BUILD)).toBe('wait');
     expect(launchMode(BUILD + HOVER_HOLD[0] + 0.5, BUILD)).toBe('now');
-    expect(launchMode(BUILD + HOVER_HOLD[1] + 0.5, BUILD)).toBe('cut');
-    // A click mid wait cuts from where the check has got to
+    expect(launchMode(BUILD + HOVER_HOLD[1] + 0.5, BUILD)).toBe('abort');
+    expect(launchMode(BUILD + FLIGHT_CHECK_END + 5, BUILD)).toBe('cut');
+    // A click mid wait skips straight to zero-cut abort from where the check has got to
     const skipped = CLICKS.filter((c) => launchMode(c, BUILD) === 'wait').map((c) => launchPlan(c + 2, BUILD, true));
     expect(skipped.length).toBeGreaterThan(0);
     for (const p of [...CLICKS.map((c) => launchPlan(c, BUILD)), ...skipped]) {
@@ -125,7 +132,38 @@ describe('launch profile', () => {
       if (p.mode === 'cut') {
         expect(p.check0).toBe(CUT_TO);
         expect(p.masts).toBeGreaterThan(CUT_AT);
+      } else if (p.mode === 'abort') {
+        expect(p.check0).toBe(CUT_TO);
+        expect(p.cut).toBeNull();
+        expect(p.abortFrom).toBeCloseTo(p.from - BUILD, 6);
       } else expect(p.check0).toBeCloseTo(p.from - BUILD, 6);
     }
+  });
+
+  it('smoothly blends check surfaces into pre-hover ignition during zero-cut abort', () => {
+    // Weapons arming step has launchers & silos deployed; CUT_TO has them stowed
+    const midWeapons = evaluateFlightCheck(15.2);
+    const preHover = evaluateFlightCheck(CUT_TO);
+    const start = blendFlightCheck(midWeapons, preHover, 0);
+    const half = blendFlightCheck(midWeapons, preHover, 0.5);
+    const end = blendFlightCheck(midWeapons, preHover, 1);
+    expect(start.flaps['trap.L']).toBeCloseTo(midWeapons.flaps['trap.L'], 6);
+    expect(end.flaps['trap.L']).toBeCloseTo(preHover.flaps['trap.L'], 6);
+    expect(half.flaps['trap.L']).toBeGreaterThan(0);
+    expect(half.flaps['trap.L']).toBeLessThan(midWeapons.flaps['trap.L']);
+    expect(ABORT_BLEND_SEC).toBeGreaterThan(0.3);
+  });
+
+  it('ramps shaft-exit 3D exposure/bloom cleanly and tapers FOV kick to zero at swap', () => {
+    const p = launchPlan(BUILD + HOVER_HOLD[0] + 0.5, BUILD);
+    const before = launchFxAt(p, 0);
+    const midClimb = launchFxAt(p, p.climb + (p.swap - p.climb) * 0.5);
+    const atSwap = launchFxAt(p, p.swap);
+    expect(before.exposureBoost).toBe(0);
+    expect(before.fovKick).toBe(0);
+    expect(midClimb.fovKick).toBeGreaterThan(1.5);
+    expect(atSwap.fovKick).toBeCloseTo(0, 5);
+    expect(atSwap.exposureBoost).toBeCloseTo(1, 5);
+    expect(atSwap.bloomBoost).toBeCloseTo(1, 5);
   });
 });

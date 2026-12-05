@@ -243,6 +243,10 @@ async function boot(): Promise<void> {
 
   const clock = new THREE.Clock();
   const drawingBuffer = new THREE.Vector2();
+  const reactorLightPos = new THREE.Vector3();
+  const sparkLightPos = new THREE.Vector3();
+  let launchBloomBoost = 0;
+  let launchExposureBoost = 0;
 
   const session = createAssemblySession({
     suit,
@@ -423,6 +427,31 @@ async function boot(): Promise<void> {
       const hint = flyHint(c.t, c.phases.assembly);
       if (flyButton && flyButton.dataset.hint !== hint) flyButton.dataset.hint = hint;
     }
+    // Reactive hangar point lights (reactor bounce + spark flashes) and subtle bloom swells
+    const powers = suit.getSystemPowers();
+    suit.reactorWorldPoint(reactorLightPos);
+    lights.reactor.position.copy(reactorLightPos);
+    lights.reactor.intensity = powers.reactor * 4.2 + powers.eyes * 1.1;
+    const sparkEnergy = suit.sparkFlash(sparkLightPos);
+    if (sparkEnergy > 0) lights.spark.position.copy(sparkLightPos);
+    lights.spark.intensity = sparkEnergy * 10.5;
+    if (handing) {
+      post.setBloomStrength(0.12 + launchBloomBoost * 0.52 + Math.min(0.1, sparkEnergy * 0.06));
+      post.setExposureScale(1 + launchExposureBoost * 1.45);
+    } else {
+      // Brief bloom swell on arc reactor ignition and eye boot-up during suit-up
+      const pulseAt = (at: number, span: number) => {
+        const d = seedSec - at;
+        return d >= 0 && d < span ? Math.sin((Math.PI * d) / span) : 0;
+      };
+      const ignSwell = Math.max(
+        pulseAt(plan.beats.reactorIgnite, 0.75) * 0.95,
+        pulseAt(plan.beats.eyesOn, 0.7) * 0.75,
+        pulseAt(plan.finalSwapAt, 0.5) * 0.55,
+      );
+      post.setBloomStrength(0.12 + ignSwell * 0.19 + Math.min(0.11, sparkEnergy * 0.075));
+      post.setExposureScale(1);
+    }
     contact.update();
     post.render(delta);
   };
@@ -533,8 +562,12 @@ async function boot(): Promise<void> {
     },
     seekCycle: (t) => session.seekCycle(t),
     muteFx: (m) => suit.muteFx(m),
-    poseLaunch: (check, climb, burn, fx) => session.poseLaunch(check, climb, burn, fx),
+    poseLaunch: (check, climb, burn, fx, abortBlend) => session.poseLaunch(check, climb, burn, fx, abortBlend),
     setRoof: (s) => workshop.setRoof(s),
+    setExposure: (bloomBoost, exposureBoost) => {
+      launchBloomBoost = bloomBoost;
+      launchExposureBoost = exposureBoost;
+    },
     cue: (file, o) =>
       audioTimeline.engine.play({ id: `launch-${++launchCues}`, file, offset: o.offset ?? 0, duration: o.duration, volume: o.volume, fadeIn: o.fadeIn ?? 0.02, fadeOut: o.fadeOut ?? 0.3 }),
   });

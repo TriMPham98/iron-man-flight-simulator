@@ -11,6 +11,8 @@ export interface PostStack {
   resize: (w: number, h: number) => void;
   render: (delta?: number) => void;
   setBloomStrength: (v: number) => void;
+  /** Override exposure multiplier (1 = base exposure, >1 overexposes for shaft exit). */
+  setExposureScale: (scale: number) => void;
 }
 
 export interface CreatePostProcessingOptions {
@@ -53,6 +55,7 @@ export function createPostProcessing(
   }
 
   if (!useBloom) {
+    const baseExp = renderer.toneMappingExposure;
     return {
       composer: null,
       bloom: null,
@@ -62,6 +65,9 @@ export function createPostProcessing(
         renderer.render(scene, camera);
       },
       setBloomStrength: () => {},
+      setExposureScale: (scale: number) => {
+        renderer.toneMappingExposure = baseExp * scale;
+      },
     };
   }
 
@@ -111,8 +117,10 @@ export function createPostProcessing(
   }
 
   // Restore exposure used by OutputPass via renderer state it reads
+  const baseExposure = Math.max(previousExposure, 1.7);
+  let exposureScale = 1;
   renderer.toneMapping = previousToneMapping;
-  renderer.toneMappingExposure = Math.max(previousExposure, 1.7);
+  renderer.toneMappingExposure = baseExposure;
 
   /**
    * EffectComposer.addPass / setSize force every pass to full CSS×DPR.
@@ -146,14 +154,17 @@ export function createPostProcessing(
     render: () => {
       // RenderPass must not apply tone mapping mid-pipeline
       const tm = renderer.toneMapping;
-      const exp = renderer.toneMappingExposure;
       renderer.toneMapping = THREE.NoToneMapping;
+      renderer.toneMappingExposure = baseExposure * exposureScale;
       composer.render();
       renderer.toneMapping = tm;
-      renderer.toneMappingExposure = exp;
+      renderer.toneMappingExposure = baseExposure * exposureScale;
     },
     setBloomStrength: (v: number) => {
       bloom.strength = v;
+    },
+    setExposureScale: (scale: number) => {
+      exposureScale = Math.max(0.1, scale);
     },
   };
 }

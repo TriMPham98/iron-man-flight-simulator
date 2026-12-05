@@ -253,9 +253,23 @@ export class FlightApp {
     const suitLoad = Suit.create((r) => progress(0.1 + 0.5 * r));
     progress(0.08, 'MK III ARMOUR · LOADING');
     progress(0.12, 'TERRAIN · 32 KM · GROWING RELIEF');
-    this.world = await this.step('world', () => new World(this.renderer, this.scene, { touch: screens.touch, tier: this.device.tier }));
+    const paceFn = this.opts.pace ?? yieldFrame;
+    const tWorld = performance.now();
+    this.world = await World.build(
+      this.renderer,
+      this.scene,
+      { touch: screens.touch, tier: this.device.tier },
+      async (sub) => {
+        if (sub === 'world-field') progress(0.18, 'TERRAIN · HEIGHTFIELD');
+        else if (sub === 'world-surface') progress(0.28, 'COAST · OCEAN + TERRAIN');
+        else if (sub === 'world-house') progress(0.42, 'MALIBU · ESTATE + FLORA');
+        else if (sub === 'world-pad') progress(0.56, 'LANDING PAD · CLOUDS');
+        await paceFn(sub);
+      },
+    );
+    this.timings.world = Math.round(performance.now() - tWorld);
     console.info(`[flight] world built in ${this.timings.world} ms`);
-    progress(0.3, 'LOW SUN · BAKING SHADOWS + SKY');
+    progress(0.62, 'LOW SUN · BAKING SHADOWS + SKY');
     this.suit = await suitLoad;
     progress(0.7, 'FLIGHT CONTROL · STABILIZERS · ARSENAL');
     this.game = await this.step('game', () =>
@@ -327,6 +341,11 @@ export class FlightApp {
     game.rig.mode = this.engaged && !this.director ? DEFAULT_CAMERA : 'attract';
     hud.alpha = this.engaged ? 1 : 0;
     this.syncViewport(true);
+  }
+
+  /** Seed the eye-adaptation exposure multiplier (e.g. bright shaft exit adapting down into golden hour). */
+  setInitialExposure(mult: number): void {
+    if (this.lens) this.lens.exposure = this.baseExposure * mult;
   }
 
   /** Sets the quality-preset LOD scale ceiling and optional world applier. */

@@ -15,6 +15,8 @@ const STREAK_SEC = 0.022;
 interface Emitter {
   kind: BurstKind;
   at: THREE.Vector3;
+  /** Optional live anchor (model space) so steam jets ride a moving bone. */
+  anchor?: (out: THREE.Vector3) => void;
   dir: THREE.Vector3 | null;
   /** Pressure jet: a tight, fast cone that holds its line before it billows. */
   jet: boolean;
@@ -144,6 +146,9 @@ export class SuitParticles {
   private readonly steam: THREE.Points;
 
   private readonly _v = new THREE.Vector3();
+  /** Decaying spark-flash energy (0–1+) and its model-space position for reactive lighting. */
+  private _flashEnergy = 0;
+  private readonly _flashPos = new THREE.Vector3(0, 1.2, 0.2);
   /** Nothing new is emitted (the cycle being run fast: a whole check's smoke at once). */
   muted = false;
 
@@ -214,7 +219,13 @@ export class SuitParticles {
    * outward normal of the bolt being driven). Sparks spray over ~60 ms,
    * steam vents over ~0.25 s.
    */
-  burst(kind: BurstKind, at: THREE.Vector3, count: number, dir?: THREE.Vector3, opts?: { jet?: boolean }): void {
+  burst(
+    kind: BurstKind,
+    at: THREE.Vector3,
+    count: number,
+    dir?: THREE.Vector3,
+    opts?: { jet?: boolean; anchor?: (out: THREE.Vector3) => void },
+  ): void {
     if (this.muted) return;
     const jet = kind === 'steam' && !!dir && !!opts?.jet;
     const n = kind === 'sparks' ? Math.round(count * 1.6) : Math.round(count * (jet ? 2.2 : 1.3));
@@ -223,13 +234,25 @@ export class SuitParticles {
       kind,
       jet,
       at: at.clone(),
+      anchor: opts?.anchor,
       dir: dir ? dir.clone().normalize() : null,
       remaining: n,
       rate: n / span,
       acc: kind === 'sparks' ? n * 0.4 : 1,
     });
-    // Contact flash: one fat, short-lived white spark at the source
-    if (kind === 'sparks') this.spawnSpark(at, null, true);
+    // Contact flash: one fat, short-lived white spark at the source + point-light impulse
+    if (kind === 'sparks') {
+      this.spawnSpark(at, null, true);
+      const strength = Math.min(1.5, 0.35 + count * 0.035);
+      if (strength >= this._flashEnergy * 0.7) this._flashPos.copy(at);
+      this._flashEnergy = Math.min(1.6, Math.max(this._flashEnergy, strength));
+    }
+  }
+
+  /** Latest decaying spark-flash energy (0–1.6) and model-space position. */
+  flashState(outPos: THREE.Vector3): number {
+    outPos.copy(this._flashPos);
+    return this._flashEnergy;
   }
 
   private spawnSpark(at: THREE.Vector3, dir: THREE.Vector3 | null, flash = false): void {
@@ -298,10 +321,15 @@ export class SuitParticles {
   update(dt: number): void {
     const step = Math.min(dt, 0.05);
     this.time += step;
+    if (this._flashEnergy > 0) {
+      this._flashEnergy *= Math.exp(-step / 0.065);
+      if (this._flashEnergy < 0.005) this._flashEnergy = 0;
+    }
 
     // Emitters
     for (let i = this.emitters.length - 1; i >= 0; i--) {
       const e = this.emitters[i];
+      if (e.anchor) e.anchor(e.at);
       e.acc += e.rate * step;
       while (e.acc >= 1 && e.remaining > 0) {
         e.acc -= 1;
@@ -436,6 +464,7 @@ export class SuitParticles {
 
   clear(): void {
     this.emitters.length = 0;
+    this._flashEnergy = 0;
     this.sLife.fill(0);
     this.vLife.fill(0);
     this.vJet.fill(0);

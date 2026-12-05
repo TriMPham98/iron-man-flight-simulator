@@ -147,4 +147,18 @@ describe('suit-up plan', () => {
       expect(Math.hypot(c.x - c.lx, c.y - c.ly, c.z - c.lz)).toBeGreaterThan(1.8);
     }
   });
+
+  it('sweeps behind the suit for dorsal plates, clips the hologram upward, and adds impact roll & body mechanics', () => {
+    const dorsalCam = evaluateCamera(plan, plan.beats.backLower);
+    expect(dorsalCam.z).toBeLessThan(dorsalCam.lz);
+    const slamCam = evaluateCamera(plan, plan.beats.chestSlam + 0.02);
+    expect(Math.abs(slamCam.roll ?? 0)).toBeGreaterThan(0.001);
+    const pre = evaluateSuitUp(plan, plan.preRoll);
+    const postHelmet = evaluateSuitUp(plan, plan.beats.helmetSeat + 0.2);
+    expect(pre.hologramClipBelow).toBeLessThan(0);
+    expect(postHelmet.hologramClipBelow).toBeGreaterThan(1.9);
+    expect(evaluateSuitUp(plan, plan.beats.chestSlam + 0.06).pose.crouch).toBeGreaterThan(0.1);
+    expect(evaluateSuitUp(plan, plan.beats.forearmL + 0.25).pose.headYaw).toBeGreaterThan(0.1);
+    expect(evaluateSuitUp(plan, plan.beats.armsLock + 0.12).pose.fingerCurlL).toBeGreaterThan(0.2);
+  });
 });

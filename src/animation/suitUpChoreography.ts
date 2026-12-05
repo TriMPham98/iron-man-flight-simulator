@@ -261,6 +261,18 @@ export interface CameraKey {
   fov: number;
 }
 
+export type SuitPoseKey =
+  | 'stance'
+  | 'chestRecoil'
+  | 'headPitch'
+  | 'headYaw'
+  | 'breath'
+  | 'crouch'
+  | 'wristL'
+  | 'wristR'
+  | 'fingerCurlL'
+  | 'fingerCurlR';
+
 export interface SuitUpPlan {
   beats: SuitUpBeats;
   /** Seed time of GSAP 0 (start of the hangar pre-roll). */
@@ -269,12 +281,14 @@ export interface SuitUpPlan {
   tools: ToolTiming[];
   pieces: PieceTrack[];
   robots: RobotTrack[];
-  pose: Record<keyof SuitPose, Track>;
+  pose: Record<SuitPoseKey, Track>;
   systems: Record<keyof SystemPowers, Track>;
   hologramReveal: Track;
+  hologramClipBelow: Track;
   hologramOpacity: Track;
   rigOpacity: Track;
   hatch: Track;
+  sealPulse: Track;
   waves: Array<{ wave: PieceWave; t: number }>;
   statuses: Array<{ t: number; text: string }>;
   bursts: FxBurst[];
@@ -435,6 +449,24 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
       }
       // Halves seat a hair apart: the back half bites first
       const jawLead = f.kind === 'pair' && id.endsWith('back') ? 0.015 : 0;
+      // Mass-differentiated impact overshoot & settle (heavy plates thud deeper)
+      const isHeavy =
+        id === 'pec.L' ||
+        id === 'pec.R' ||
+        id === 'back.upper' ||
+        id === 'back.lower' ||
+        id === 'hips.front' ||
+        id === 'hips.back' ||
+        id === 'pauldron.L' ||
+        id === 'pauldron.R';
+      const isLight =
+        id.startsWith('boot.') ||
+        id.startsWith('forearm.') ||
+        id.startsWith('gauntlet.') ||
+        id.startsWith('upperArm.');
+      const bounce = isHeavy ? -0.068 : isLight ? -0.028 : -0.048;
+      const bouncePeak = isHeavy ? 0.048 : isLight ? 0.032 : 0.04;
+      const bounceSettle = isHeavy ? 0.2 : isLight ? 0.11 : 0.16;
       pieces.push({
         id,
         task: f.task,
@@ -446,8 +478,8 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
         insert: [
           { t: f.insert, v: 1 },
           { t: f.contact - jawLead, v: 0, ease: insertEase },
-          { t: f.contact - jawLead + 0.04, v: -0.05, ease: 'out2' },
-          { t: f.contact - jawLead + 0.16, v: 0, ease: 'inOut2' },
+          { t: f.contact - jawLead + bouncePeak, v: bounce, ease: 'out2' },
+          { t: f.contact - jawLead + bounceSettle, v: 0, ease: 'inOut2' },
         ],
         hinge,
         twist,
@@ -528,7 +560,7 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
 
   // ── Pose ───────────────────────────────────────────────────────────
   const armsDownStart = B.helmetSeat;
-  const pose: Record<keyof SuitPose, Track> = {
+  const pose: Record<SuitPoseKey, Track> = {
     stance: [
       { t: preRoll + 0.12, v: 0 },
       { t: -0.12, v: 1, ease: 'inOut2' },
@@ -546,13 +578,40 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
       { t: B.chestSlam + 0.38, v: 0, ease: 'inOut2' },
     ],
     headPitch: [
+      { t: B.chestSlam, v: 0 },
+      { t: B.chestSlam + 0.06, v: 0.04, ease: 'out2' },
+      { t: B.chestSlam + 0.32, v: 0, ease: 'inOut2' },
       { t: B.faceplate, v: 0 },
-      { t: B.faceplate + 0.04, v: 0.05, ease: 'out2' },
+      { t: B.faceplate + 0.04, v: 0.06, ease: 'out2' },
       { t: B.faceplate + 0.24, v: 0, ease: 'inOut2' },
       { t: B.steamVent, v: 0 },
       { t: B.steamVent + 0.85, v: -0.11, ease: 'inOut2' },
       { t: 15.3, v: -0.11 },
       { t: 16.9, v: 0, ease: 'inOut2' },
+    ],
+    // Subtle pilot glance toward the left arm as forearm & gauntlet lock,
+    // returning cleanly to centre well before the helmet robot approaches
+    headYaw: [
+      { t: B.forearmL - 0.15, v: 0 },
+      { t: B.forearmL + 0.25, v: 0.22, ease: 'inOut2' },
+      { t: B.gauntletL + 0.15, v: 0.22 },
+      { t: B.helmetSeat - 0.55, v: 0, ease: 'inOut2' },
+    ],
+    // Subtle chest breathing after reactor lock & helmet seal (settles to 0 before end)
+    breath: [
+      { t: B.steamVent, v: 0 },
+      { t: B.steamVent + 0.9, v: 0.55, ease: 'inOut2' },
+      { t: B.steamVent + 2.4, v: -0.25, ease: 'inOut2' },
+      { t: 17.2, v: 0, ease: 'inOut2' },
+    ],
+    // Impact shock-absorption knee dip on heavy chest slam & final arms lock
+    crouch: [
+      { t: B.chestSlam, v: 0 },
+      { t: B.chestSlam + 0.06, v: 0.22, ease: 'out2' },
+      { t: B.chestSlam + 0.42, v: 0, ease: 'inOut2' },
+      { t: B.armsLock, v: 0 },
+      { t: B.armsLock + 0.05, v: 0.12, ease: 'out2' },
+      { t: B.armsLock + 0.34, v: 0, ease: 'inOut2' },
     ],
     // Repulsor check: palms flex once each gauntlet arm has backed clear
     wristL: [
@@ -566,6 +625,25 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
       { t: B.gauntletR + 0.74, v: 0.6, ease: 'out3' },
       { t: armsDownStart + 0.12, v: 0.6 },
       { t: armsDownStart + 0.47, v: 0, ease: 'inOut2' },
+    ],
+    // Fingers splay open for the repulsor palm check, clench briefly at arms lock, then relax
+    fingerCurlL: [
+      { t: B.gauntletL + 0.56, v: 0 },
+      { t: B.gauntletL + 0.76, v: -0.28, ease: 'out2' },
+      { t: armsDownStart + 0.12, v: -0.28 },
+      { t: B.armsLock, v: 0.15, ease: 'inOut2' },
+      { t: B.armsLock + 0.12, v: 0.38, ease: 'out2' },
+      { t: B.steamVent + 1.4, v: 0.24, ease: 'inOut2' },
+      { t: 17.0, v: 0, ease: 'inOut2' },
+    ],
+    fingerCurlR: [
+      { t: B.gauntletR + 0.56, v: 0 },
+      { t: B.gauntletR + 0.76, v: -0.28, ease: 'out2' },
+      { t: armsDownStart + 0.12, v: -0.28 },
+      { t: B.armsLock, v: 0.15, ease: 'inOut2' },
+      { t: B.armsLock + 0.12, v: 0.38, ease: 'out2' },
+      { t: B.steamVent + 1.4, v: 0.24, ease: 'inOut2' },
+      { t: 17.0, v: 0, ease: 'inOut2' },
     ],
   };
 
@@ -597,6 +675,16 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
     { t: preRoll, v: -0.05 },
     { t: preRoll + 0.6, v: 1.95, ease: 'inOut2' },
   ];
+  // Progressive clear behind locked waves so the cyan ghost retires upward as armor seats
+  const hologramClipBelow: Track = [
+    { t: preRoll, v: -0.2 },
+    { t: B.bootR + 0.12, v: 0.14, ease: 'inOut2' },
+    { t: B.shins + 0.18, v: 0.52, ease: 'inOut2' },
+    { t: B.thighs + 0.18, v: 0.86, ease: 'inOut2' },
+    { t: B.hips + 0.2, v: 1.04, ease: 'inOut2' },
+    { t: B.chestSlam + 0.25, v: 1.48, ease: 'inOut2' },
+    { t: B.helmetSeat + 0.15, v: 1.96, ease: 'inOut2' },
+  ];
   const hologramOpacity: Track = [
     { t: preRoll, v: 1 },
     { t: B.helmetSeat, v: 1 },
@@ -613,6 +701,13 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
     { t: preRoll + 0.45, v: 1, ease: 'out2' },
     { t: B.bootR + 0.25, v: 1 },
     { t: B.bootR + 0.75, v: 0, ease: 'inOut2' },
+  ];
+  // Seamless swap masked by the pressure vent + brief cyan lock-seal rim pulse
+  const finalSwapAt = B.steamVent;
+  const sealPulse: Track = [
+    { t: finalSwapAt - 0.04, v: 0 },
+    { t: finalSwapAt + 0.04, v: 1, ease: 'out2' },
+    { t: finalSwapAt + 0.48, v: 0, ease: 'inOut2' },
   ];
 
   // ── Waves (pipeline dots) + JARVIS status ─────────────────────────
@@ -730,31 +825,31 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
     { ...orbitFromPose(OPEN_WIDE_CAM), t: preRoll },
     // Establish: rig in the stance inside the robot cell, hatches open
     { t: -0.25, az: 16, r: 3.85, y: gy(1.2), look: [0, gy(0.88), 0], fov: 36 },
-    // Boots up through the floor
-    { t: B.bootR - 0.1, az: 10, r: 2.2, y: gy(0.45), look: [0, gy(0.3), 0.02], fov: 32 },
+    // Boots up through the floor (low angle)
+    { t: B.bootR - 0.1, az: 10, r: 2.2, y: gy(0.42), look: [0, gy(0.3), 0.02], fov: 32 },
     // Shin clamshells close
     { t: B.shins + 0.1, az: 6, r: 2.15, y: gy(0.6), look: [0, gy(0.45), 0], fov: 32 },
-    // Thighs and pelvis straight on — riveters frame the shot either side
-    { t: B.thighs + 0.1, az: -6, r: 2.3, y: gy(0.9), look: [0, gy(0.74), 0], fov: 32 },
-    { t: B.hips + 0.15, az: 4, r: 2.4, y: gy(1.1), look: [0, gy(0.92), 0], fov: 32 },
-    // High front for the back plates and abdomen
-    { t: B.backLower, az: 16, r: 3.1, y: gy(2.15), look: [0, gy(1.15), -0.04], fov: 33 },
-    { t: B.backClamp, az: 12, r: 3.0, y: gy(2.05), look: [0, gy(1.22), -0.02], fov: 32 },
-    // Front for the chest; push into the reactor
-    { t: B.chestSlam + 0.05, az: 8, r: 2.25, y: gy(1.35), look: [0, gy(1.26), 0.02], fov: 30 },
-    { t: B.reactorPeak + 0.1, az: 4, r: 1.95, y: gy(1.3), look: [0, gy(1.28), 0.05], fov: 27 },
+    // Thighs and pelvis — riveters frame the shot either side
+    { t: B.thighs + 0.1, az: -8, r: 2.3, y: gy(0.9), look: [0, gy(0.74), 0], fov: 32 },
+    { t: B.hips + 0.15, az: 18, r: 2.45, y: gy(1.12), look: [0, gy(0.92), 0], fov: 32 },
+    // Sweep around to a 3/4 rear vantage so the spine & dorsal plates locking are hero-framed
+    { t: B.backLower, az: 128, r: 2.85, y: gy(1.78), look: [0, gy(1.18), -0.06], fov: 33 },
+    { t: B.backClamp, az: 112, r: 2.75, y: gy(1.72), look: [0, gy(1.26), -0.04], fov: 32 },
+    // Swing cleanly back to the front for the chest slam & arc-reactor push-in
+    { t: B.chestSlam + 0.05, az: 12, r: 2.3, y: gy(1.32), look: [0, gy(1.26), 0.02], fov: 30 },
+    { t: B.reactorPeak + 0.1, az: 4, r: 1.98, y: gy(1.28), look: [0, gy(1.28), 0.05], fov: 27 },
     // Shoulders: overhead arms lower the pauldrons
-    { t: B.pauldronL + 0.05, az: 14, r: 3.0, y: gy(1.75), look: [0, gy(1.4), 0], fov: 34 },
+    { t: B.pauldronL + 0.05, az: 16, r: 3.0, y: gy(1.75), look: [0, gy(1.4), 0], fov: 34 },
     // Track out along the left arm: bicep, forearm sleeve
     { t: B.upperArmL + 0.05, az: 12, r: 2.6, y: gy(1.62), look: [0.35, gy(1.32), 0], fov: 31 },
     { t: B.forearmL + 0.05, az: 4, r: 2.4, y: gy(1.5), look: [0.5, gy(1.26), 0.04], fov: 30 },
     // Wide: both gauntlets, repulsor check
-    { t: B.gauntletL + 0.05, az: 12, r: 3.0, y: gy(1.6), look: [0, gy(1.36), 0], fov: 35 },
+    { t: B.gauntletL + 0.05, az: -12, r: 3.0, y: gy(1.56), look: [0, gy(1.36), 0], fov: 35 },
     { t: B.helmetSeat - 0.3, az: 10, r: 2.75, y: gy(1.7), look: [0, gy(1.46), 0], fov: 33 },
-    // Arms come down; push to the face for the faceplate
-    { t: B.armsLock - 0.25, az: 6, r: 2.2, y: gy(1.74), look: [0, gy(1.62), 0], fov: 29 },
-    { t: B.faceplate + 0.05, az: 3, r: 1.9, y: gy(1.73), look: [0, gy(1.72), 0.03], fov: 22 },
-    { t: B.steamVent + 0.55, az: 2, r: 1.88, y: gy(1.72), look: [0, gy(1.72), 0.03], fov: 21.5 },
+    // Arms come down; slight heroic low-angle push into the faceplate slam
+    { t: B.armsLock - 0.25, az: 6, r: 2.2, y: gy(1.64), look: [0, gy(1.64), 0], fov: 29 },
+    { t: B.faceplate + 0.05, az: 3, r: 1.92, y: gy(1.62), look: [0, gy(1.72), 0.03], fov: 22 },
+    { t: B.steamVent + 0.55, az: 2, r: 1.9, y: gy(1.62), look: [0, gy(1.72), 0.03], fov: 21.5 },
     // Hero pullback, held through the tail
     { ...orbitFromPose(HERO_END_CAM), t: 16.7 },
     { ...orbitFromPose(HERO_END_CAM), t: 18.5 },
@@ -770,16 +865,18 @@ export function buildSuitUpPlan(clips: readonly SeedClip[] = SEED_CLIPS): SuitUp
     pose,
     systems,
     hologramReveal,
+    hologramClipBelow,
     hologramOpacity,
     rigOpacity,
     hatch,
+    sealPulse,
     waves,
     statuses,
     bursts,
     shakes,
     camera,
     systemsOnlineAt: B.eyesOn,
-    finalSwapAt: B.eyesFull + 0.9,
+    finalSwapAt,
   };
 }
 
@@ -822,9 +919,12 @@ export interface SuitUpFrame {
   robots: RobotFrame[];
   systems: SystemPowers;
   hologramReveal: number;
+  hologramClipBelow: number;
   hologramOpacity: number;
   rigOpacity: number;
   hatch: number;
+  /** Brief cyan lock-seal rim pulse across the armor when the seamless mesh swaps in. */
+  sealPulse: number;
   /** Seamless final mesh replaces the pieces. */
   final: boolean;
 }
@@ -835,8 +935,13 @@ export function evaluatePose(plan: SuitUpPlan, t: number): SuitPose {
     stance: sampleTrack(plan.pose.stance, t),
     chestRecoil: sampleTrack(plan.pose.chestRecoil, t),
     headPitch: sampleTrack(plan.pose.headPitch, t),
+    headYaw: sampleTrack(plan.pose.headYaw, t),
+    breath: sampleTrack(plan.pose.breath, t),
+    crouch: sampleTrack(plan.pose.crouch, t),
     wristL: sampleTrack(plan.pose.wristL, t),
     wristR: sampleTrack(plan.pose.wristR, t),
+    fingerCurlL: sampleTrack(plan.pose.fingerCurlL, t),
+    fingerCurlR: sampleTrack(plan.pose.fingerCurlR, t),
   };
 }
 
@@ -865,32 +970,45 @@ export function evaluateSuitUp(plan: SuitUpPlan, t: number): SuitUpFrame {
       repulsors: clamp01(sampleTrack(plan.systems.repulsors, t)),
     },
     hologramReveal: sampleTrack(plan.hologramReveal, t),
+    hologramClipBelow: sampleTrack(plan.hologramClipBelow, t),
     hologramOpacity: sampleTrack(plan.hologramOpacity, t),
     rigOpacity: sampleTrack(plan.rigOpacity, t),
     hatch: sampleTrack(plan.hatch, t),
+    sealPulse: clamp01(sampleTrack(plan.sealPulse, t)),
     final: t >= plan.finalSwapAt,
   };
 }
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** Decaying multi-axis shake summed over recent heavy beats. */
+/** Decaying multi-axis shake + subtle target kick & roll summed over recent heavy beats. */
 export function shakeOffset(
   shakes: SuitUpPlan['shakes'],
   t: number,
-): [number, number, number] {
+): [number, number, number, number, number, number] {
   let x = 0;
   let y = 0;
   let z = 0;
+  let lx = 0;
+  let ly = 0;
+  let roll = 0;
   for (const s of shakes) {
     const dt = t - s.t;
     if (dt < 0 || dt > 0.45) continue;
-    const env = s.amp * Math.exp(-dt / 0.075);
-    x += env * Math.sin(2 * Math.PI * 23 * dt);
-    y += env * 0.6 * Math.sin(2 * Math.PI * 17 * dt + 1.3);
-    z += env * 0.35 * Math.sin(2 * Math.PI * 19 * dt + 2.1);
+    const ph = s.t * 13.7;
+    const env = s.amp * Math.exp(-dt / 0.08);
+    const sx = env * Math.sin(2 * Math.PI * 23 * dt + ph);
+    const sy = env * 0.65 * Math.sin(2 * Math.PI * 17 * dt + ph + 1.3);
+    const sz = env * 0.35 * Math.sin(2 * Math.PI * 19 * dt + ph + 2.1);
+    x += sx;
+    y += sy;
+    z += sz;
+    // Slight look-target punch and rotational roll sell heavy mechanical mass
+    lx += sx * 0.35;
+    ly += sy * 0.45;
+    roll += env * 0.85 * Math.sin(2 * Math.PI * 14 * dt + ph * 0.7);
   }
-  return [x, y, z];
+  return [x, y, z, lx, ly, roll];
 }
 
 /** Pure: cinematic camera pose at a seed time (shake included). */
@@ -903,14 +1021,15 @@ export function evaluateCamera(plan: SuitUpPlan, t: number, shake = true): Camer
   const lx = ch((k) => k.look[0]);
   const ly = ch((k) => k.look[1]);
   const lz = ch((k) => k.look[2]);
-  const [sx, sy, sz] = shake ? shakeOffset(plan.shakes, t) : [0, 0, 0];
+  const [sx, sy, sz, slx, sly, roll] = shake ? shakeOffset(plan.shakes, t) : [0, 0, 0, 0, 0, 0];
   return {
     x: lx + Math.sin(az) * r + sx,
     y: ch((k) => k.y) + sy,
     z: lz + Math.cos(az) * r + sz,
-    lx,
-    ly,
+    lx: lx + slx,
+    ly: ly + sly,
     lz,
     fov: ch((k) => k.fov),
+    roll,
   };
 }

@@ -2,7 +2,21 @@ import * as THREE from 'three';
 import type { FlightApp } from '../flight/app';
 import { deviceProfile } from '../scene/deviceProfile';
 import { createFrameStats } from './frameStats';
-import { burnAt, checkAt, CLIMB_SEC, climbAt, cycleAt, FOLLOW_FOV, followPose, launchPlan, roofAt, workshopLens, type LaunchPlan } from './launchProfile';
+import {
+  ABORT_BLEND_SEC,
+  burnAt,
+  checkAt,
+  CLIMB_SEC,
+  climbAt,
+  cycleAt,
+  FOLLOW_FOV,
+  followPose,
+  launchFxAt,
+  launchPlan,
+  roofAt,
+  workshopLens,
+  type LaunchPlan,
+} from './launchProfile';
 
 /**
  * Workshop → flight, in one page and without a load: the flight sim is
@@ -59,16 +73,18 @@ export interface WorkshopHandle {
   seekCycle(t: number): void;
   /** Hold back the suit's sparks and smoke while the cycle is seeked under the dip. */
   muteFx(muted: boolean): void;
-  /** The launch frame: check clock (its sounds as it plays on), climb over the hover (m), boot burn floor, effects clock. */
-  poseLaunch(check: number, climb: number, burn: number, fx: number): void;
+  /** The launch frame: check clock (its sounds as it plays on), climb over the hover (m), boot burn floor, effects clock, optional zero-cut abort blend. */
+  poseLaunch(check: number, climb: number, burn: number, fx: number, abortBlend?: { from: number; u: number }): void;
   /** Mast heads clear (0–1), roof iris (0–1), daylight down the shaft (0–1). */
   setRoof(s: { masts: number; iris: number; daylight: number }): void;
+  /** 3D shaft-exit exposure & bloom ramp (0 = normal, 1 = full exit glare). */
+  setExposure?(bloomBoost: number, exposureBoost: number): void;
   /** A one-shot from the workshop's library. */
   cue(file: string, o: { offset?: number; duration: number; volume: number; fadeIn?: number; fadeOut?: number }): void;
 }
 
 /** Steps that block the main thread for long and only run in quiet windows. */
-const HEAVY = new Set(['world', 'pipelines', 'sim', 'settle0', 'gauge']);
+const HEAVY = new Set(['world-field', 'pipelines', 'sim', 'settle0', 'gauge']);
 
 const smooth = (x: number) => {
   const t = THREE.MathUtils.clamp(x, 0, 1);
@@ -114,6 +130,7 @@ function buildOverlay(): HTMLElement {
       </div>
       <div class="ho-status">FLIGHT SYSTEMS ARMED · OPENING THE BAY</div>
     </div>
+    <div class="ho-engage-hint">CLICK OR PRESS SPACE TO TAKE CONTROLS</div>
     <div class="ho-scan"></div>`;
   return el;
 }
@@ -162,11 +179,17 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       buildLog.import = Math.round(performance.now() - t0);
       const screens = new Screens(layer.querySelector<HTMLElement>('#flight-ui')!, { embedded: true });
       const device = deviceProfile();
+      const syncEl = overlay.querySelector<HTMLElement>('.ho-sync');
       const a = new FlightApp({
         canvas: layer.querySelector<HTMLCanvasElement>('#flight-canvas')!,
         hudCanvas: layer.querySelector<HTMLCanvasElement>('#flight-hud')!,
         screens,
         pace,
+        progress: (p, line) => {
+          if (!syncEl) return;
+          const pct = Math.min(99, Math.max(1, Math.round(p * 100)));
+          syncEl.textContent = line ? `SYNCING · ${line} · ${pct}%` : `FLIGHT SYSTEMS · SYNCING · ${pct}%`;
+        },
         embedded: true,
         maxPixelRatio: Math.min(1.5, device.maxPixelRatio),
       });
@@ -206,7 +229,7 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
 
   /** Launch: the plan, and the flight-side beats (s from the swap). */
   let plan: LaunchPlan | null = null;
-  const L = { fade: 0.75, flareLead: 0.7, flareOff: 0.35, hudOff: 0.8, arcFrom: 0.45, arcLen: 3.3, irisFrom: 0.9, irisLen: 1.3, card: 4.3 };
+  const L = { fade: 0.75, flareLead: 0.65, flareOff: 0.25, hudOff: 0.32, flightHudOn: 0.12, engageReady: 0.9, arcFrom: 0.45, arcLen: 3.3, irisFrom: 0.9, irisLen: 1.3, card: 4.3 };
   /** Boots this far over the deck as the flight sim takes the picture (m). */
   const EXIT_BOOTS = 0.85;
   let cues: Array<{ at: number; run: () => void }> = [];
@@ -214,6 +237,8 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
   let fxMuted = false;
   /** The cut has been made. */
   let cutDone = false;
+  /** Immediate click-to-take-controls listener attached once clear of the pad. */
+  let engageArmed = false;
   /** Roof as far as it has got (a skip mid wait never takes it back). */
   const roofNow = { masts: 0, iris: 0, daylight: 0 };
   const status = overlay.querySelector<HTMLElement>('.ho-status')!;
@@ -224,6 +249,7 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
   const statusLine = (p: LaunchPlan) => {
     if (t >= p.ready) return 'FLIGHT SYSTEMS ARMED · OPENING THE BAY';
     if (p.mode === 'wait') return `LAUNCH ARMED · T−${String(Math.ceil(p.ready - t)).padStart(2, '0')} · CLICK TO GO NOW`;
+    if (p.mode === 'abort') return t < ABORT_BLEND_SEC ? 'STOWING CHECK SURFACES · LAUNCH ARMED' : 'BOOT THRUSTERS · LIFT-OFF';
     return p.cut !== null && t >= p.cut ? 'BOOT THRUSTERS · LIFT-OFF' : 'ARMING FLIGHT SYSTEMS';
   };
 
@@ -372,6 +398,8 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
         m.vel.set(0, v, 0);
         m.grounded = false;
         m.flightness = 0;
+        // Keep boot thrusters burning through the pre-swap settle frames so jet plumes match the shaft climb
+        c.vertical = 1;
         return;
       }
       if (!lifted) {
@@ -416,6 +444,9 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
     fa.audio.setPaused(false);
     void fa.audio.unlock().then(() => fa.sounds.start());
     fa.sounds.start();
+    // Enclosed shaft acoustics & bright sky-exit exposure: both open naturally after swap
+    fa.sounds.muffleFloor = plan ? 0.68 : 0.35;
+    fa.setInitialExposure(plan ? 2.45 : 1.75);
     fa.holdResolution = true;
     fa.cameraOverride = plan ? launchCamera(fa) : flightCamera(fa);
     fa.handoffPilot = plan ? launchPilot(fa) : flightPilot(fa);
@@ -424,17 +455,14 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
     fa.start();
   };
 
-  const finishCard = (fa: FlightApp) => {
-    carded = true;
-    stats.mark('handover');
+  const finalizeHistory = (fa: FlightApp) => {
     fa.volumeScale = 1;
     fa.applyVolume();
+    fa.sounds.muffleFloor = 0;
     fa.audio.setPaused(false);
     void fa.audio.unlock().then(() => fa.sounds.start());
-    const screens = fa.screens;
     fa.holdResolution = false;
     fa.bindPointerLock();
-    screens.showTitle(() => fa.engage('The coast is yours, sir.'), false, { handoff: true });
     try {
       history.pushState({ flight: true }, '', '/flight.html');
       window.addEventListener('popstate', () => location.reload());
@@ -442,11 +470,65 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       /* file:// or sandboxed */
     }
     document.title = 'MK III — Flight';
-    // Keep recording a beat into the pilot's hands, then report
     window.setTimeout(() => {
       stats.stop();
       console.info('[handoff] frame times', JSON.stringify(stats.summary()), JSON.stringify(stats.byBeat()));
     }, 1500);
+  };
+
+  const dropEngage = () => {
+    if (!engageArmed) return;
+    engageArmed = false;
+    overlay.classList.remove('is-engage-ready');
+    window.removeEventListener('pointerdown', onEarlyEngage);
+    window.removeEventListener('keydown', onEarlyEngage);
+  };
+
+  /** Immediately take the stick once the suit has cleared the launch pad. */
+  const engageNow = (fa: FlightApp) => {
+    if (carded) return;
+    carded = true;
+    dropEngage();
+    stats.mark('handover');
+    fa.hudGoal = 1;
+    fa.world.pad.setIris(0);
+    finalizeHistory(fa);
+    if (!retired && ws) {
+      retired = true;
+      ws.setVolume(0);
+      const w = ws;
+      idle().then(() => w.retire());
+    }
+    overlay.remove();
+    cancelAnimationFrame(raf);
+    fa.engage('The coast is yours, sir.');
+  };
+
+  const onEarlyEngage = (e: Event) => {
+    if (e instanceof KeyboardEvent && (e.repeat || !['Enter', ' ', 'Spacebar'].includes(e.key))) return;
+    if (!app || carded || !swapped) return;
+    engageNow(app);
+  };
+
+  const armEarlyEngage = () => {
+    if (engageArmed || carded) return;
+    engageArmed = true;
+    overlay.classList.add('is-engage-ready');
+    window.addEventListener('pointerdown', onEarlyEngage);
+    window.addEventListener('keydown', onEarlyEngage);
+  };
+
+  const finishCard = (fa: FlightApp) => {
+    dropEngage();
+    // Touch devices don't need pointer lock: hand over flight controls directly with zero extra tap
+    if (fa.screens.touch) {
+      engageNow(fa);
+      return;
+    }
+    carded = true;
+    stats.mark('handover');
+    finalizeHistory(fa);
+    fa.screens.showTitle(() => fa.engage('The coast is yours, sir.'), false, { handoff: true });
   };
 
   const lensOut = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 35 };
@@ -470,7 +552,11 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
           overlay.classList.remove('is-dip');
         }
         if (fxMuted) w.muteFx((fxMuted = false));
-        w.poseLaunch(checkAt(p, t), climbAt(p, t), burnAt(p, t), p.from + t);
+        const abortBlend =
+          p.abortFrom !== null && t < ABORT_BLEND_SEC
+            ? { from: p.abortFrom, u: t / ABORT_BLEND_SEC }
+            : undefined;
+        w.poseLaunch(checkAt(p, t), climbAt(p, t), burnAt(p, t), p.from + t, abortBlend);
       }
       if (p.mode === 'wait' && t >= p.ready - 1.5) dropSkip();
       setStatus(statusLine(p));
@@ -482,11 +568,15 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       w.headPoint(headNow);
       const cam = w.camera;
       workshopLens(p, t, headNow, yawW, lensFrom, lensOut);
+      const lfx = launchFxAt(p, t);
       cam.position.copy(lensOut.pos);
-      cam.fov = lensOut.fov;
+      cam.position.x += lfx.dx;
+      cam.position.y += lfx.dy;
+      cam.fov = lensOut.fov + lfx.fovKick;
       cam.updateProjectionMatrix();
-      cam.up.copy(UP);
+      cam.up.set(Math.sin(lfx.roll), Math.cos(lfx.roll), 0);
       cam.lookAt(lensOut.look);
+      w.setExposure?.(lfx.bloomBoost, lfx.exposureBoost);
       // Keep workshop audio live while holding for flight build; only fade out
       // once the flight layer is actually starting its crossfade in.
       const wsFade = swapped ? sine((t - p.swap + 0.5) / 1.3) : held ? 0 : flightStarted ? sine((t - p.swap + 0.5) / 1.3) : 0;
@@ -506,16 +596,19 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       swapped = true;
       stats.mark('swap');
       layer.classList.add('is-live');
+      // Physical air-rush as the suit punches out of the concrete shaft into open coastal air
+      app.cue('flyby', 0.42);
     }
     if (!swapped || !app) return;
     const ft = t - p.swap;
     app.volumeScale = sine((ft + 0.3) / 1.8);
     app.applyVolume();
+    // Open concrete-shaft low-pass filter smoothly into open coastal wind & surf
+    app.sounds.muffleFloor = 0.68 * (1 - smooth(ft / 0.85));
+    if (ft >= L.flightHudOn) app.hudGoal = 1;
     if (ft >= L.flareOff) overlay.classList.add('is-open');
-    if (ft >= L.hudOff) {
-      overlay.classList.add('is-done');
-      app.hudGoal = 1;
-    }
+    if (ft >= L.hudOff) overlay.classList.add('is-done');
+    if (ft >= L.engageReady && !app.screens.touch) armEarlyEngage();
     // The hub iris shuts under the suit
     const shut = THREE.MathUtils.clamp((ft - L.irisFrom) / L.irisLen, 0, 1);
     app.world.pad.setIris(1 - shut);
@@ -606,11 +699,11 @@ export function createFlightHandoff(opts: { reducedMotion: boolean }) {
       const ft = t - B.swap;
       app.volumeScale = sine((ft + 0.3) / 2.8);
       app.applyVolume();
+      app.sounds.muffleFloor = 0.35 * (1 - smooth(ft / 0.85));
+      if (ft >= 0.2) app.hudGoal = 1;
       if (ft >= B.flareOff) overlay.classList.add('is-open');
-      if (ft >= B.hudOff) {
-        overlay.classList.add('is-done');
-        app.hudGoal = 1;
-      }
+      if (ft >= B.hudOff) overlay.classList.add('is-done');
+      if (ft >= 1.0 && !app.screens.touch) armEarlyEngage();
       if (!said && ft >= 1.1) {
         said = true;
         app.game.events.emit('jarvis', { text: 'Flight systems online. Good evening, sir.' });

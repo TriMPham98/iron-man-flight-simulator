@@ -96,12 +96,59 @@ export function roofIris(
     rib.rotation.y = -a + Math.PI / 2;
     shaft.add(rib);
   }
+  // Shaft lit rings: match the landing pad's subterranean shaft palette (cyan-blue)
+  // and brighten into daylight as the iris opens
+  const ringMat = keep(new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 1.95, 2.7), toneMapped: false }));
   const ringGeo = keep(new THREE.TorusGeometry(R - 0.005, 0.014, 6, 96).rotateX(Math.PI / 2));
   for (let y = 0.7; y < SHAFT_H - 0.3; y += 0.85) {
-    const ring = new THREE.Mesh(ringGeo, mats.strip);
+    const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.position.y = ceilingY + y;
     shaft.add(ring);
   }
+  // Volumetric daylight cone pouring down from the open shaft into the hangar
+  const beamMat = keep(
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+      uniforms: {
+        uColor: { value: new THREE.Color(1.0, 0.92, 0.78) },
+        uIntensity: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying float vY;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          vY = uv.y;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vN = normalize(normalMatrix * normal);
+          vV = normalize(-mv.xyz);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor;
+        uniform float uIntensity;
+        varying float vY;
+        varying vec3 vN;
+        varying vec3 vV;
+        void main() {
+          float edge = pow(abs(dot(vN, vV)), 1.6);
+          float vert = smoothstep(0.0, 0.55, vY) * smoothstep(1.0, 0.82, vY);
+          float a = edge * vert * uIntensity * 0.24;
+          gl_FragColor = vec4(uColor * (0.8 + 0.6 * vY), a);
+        }
+      `,
+    }),
+  );
+  const beamH = ceilingY + SHAFT_H * 0.65;
+  const beam = new THREE.Mesh(keep(new THREE.CylinderGeometry(R * 0.96, R * 1.42, beamH, 48, 1, true)), beamMat);
+  beam.position.y = beamH * 0.5;
+  beam.renderOrder = 4;
+  shaft.add(beam);
   // The head of the shaft: open sky, far too bright to look into
   const skyMat = keep(new THREE.MeshBasicMaterial({ color: 0x000000, toneMapped: false }));
   const sky = new THREE.Mesh(keep(new THREE.CircleGeometry(R + 0.04, 64).rotateX(Math.PI / 2)), skyMat);
@@ -117,6 +164,8 @@ export function roofIris(
   group.add(sun, sun.target);
 
   const SKY = new THREE.Color(5.2, 4.6, 3.8);
+  const RING_CYAN = new THREE.Color(0.55, 1.95, 2.7);
+  const RING_HOT = new THREE.Color(1.4, 2.5, 3.2);
   return {
     group,
     setOpen(u) {
@@ -125,6 +174,8 @@ export function roofIris(
     },
     setDaylight(k) {
       skyMat.color.copy(SKY).multiplyScalar(k);
+      ringMat.color.copy(RING_CYAN).lerp(RING_HOT, k * 0.65);
+      beamMat.uniforms.uIntensity.value = k;
       sun.intensity = 420 * k;
     },
   };

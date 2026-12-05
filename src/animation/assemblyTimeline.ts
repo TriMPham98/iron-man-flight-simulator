@@ -256,6 +256,8 @@ export function createAssemblyTimeline(
     const pose = evaluateCamera(plan, gsapT - offset);
     camera.position.set(pose.x, pose.y, pose.z);
     lookTarget.set(pose.lx, pose.ly, pose.lz);
+    const roll = pose.roll ?? 0;
+    camera.up.set(Math.sin(roll), Math.cos(roll), 0);
     camera.lookAt(lookTarget);
     if (Math.abs(camera.fov - pose.fov) > 1e-4) {
       camera.fov = pose.fov;

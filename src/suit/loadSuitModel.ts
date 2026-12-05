@@ -272,6 +272,8 @@ const MAT_TEXTURE_SLOTS = [
 
 interface CachedSuitTemplate {
   cut: PieceBuffers[];
+  /** Pre-merged seamless body geometry template (cloned cheaply per Suit instance). */
+  finalGeoTemplate: THREE.BufferGeometry;
   baseMaterial: THREE.Material;
   baseGlowIntensity: number | null;
 }
@@ -381,8 +383,15 @@ function loadSuitTemplate(): Promise<CachedSuitTemplate> {
       await yieldToPaint();
 
       const baseGlow = glowMaterials.find((g) => g.material === material);
+      const tmpGeos = cut.map((buf) => pieceGeometry(buf));
+      const finalGeoTemplate = mergeGeometries(tmpGeos, false);
+      for (const g of tmpGeos) g.dispose();
+      if (!finalGeoTemplate) throw new Error('Failed to merge suit pieces');
+      finalGeoTemplate.computeBoundingBox();
+      finalGeoTemplate.computeBoundingSphere();
       return {
         cut,
+        finalGeoTemplate,
         baseMaterial: material,
         baseGlowIntensity: baseGlow ? baseGlow.baseIntensity : null,
       };
@@ -437,11 +446,9 @@ export async function loadSuitModel(
   };
 
   const pieces: ArmorPiece[] = [];
-  const pieceGeos: THREE.BufferGeometry[] = [];
   for (const buf of template.cut) {
     const def = armorPieceDef(buf.id);
     const geo = pieceGeometry(buf);
-    pieceGeos.push(geo);
     const mesh = skinnedMesh(geo, ownMaterial(), `piece-${def.id}`);
     mesh.matrixAutoUpdate = false;
     mesh.visible = false;
@@ -459,11 +466,8 @@ export async function loadSuitModel(
     });
   }
 
-  // Seamless suit = the same cut pieces merged, so swapping is invisible
-  const finalGeo = mergeGeometries(pieceGeos, false);
-  if (!finalGeo) throw new Error('Failed to merge suit pieces');
-  finalGeo.computeBoundingBox();
-  finalGeo.computeBoundingSphere();
+  // Seamless suit = pre-merged template cloned cheaply (fresh VAO per WebGL context)
+  const finalGeo = template.finalGeoTemplate.clone();
 
   const finalModel = new THREE.Group();
   finalModel.name = 'finalSuit';

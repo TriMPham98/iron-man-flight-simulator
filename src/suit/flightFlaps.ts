@@ -506,14 +506,77 @@ function skinned(geo: THREE.BufferGeometry, like: THREE.SkinnedMesh, name: strin
   return m;
 }
 
+interface CachedFlapEntry {
+  id: FlapId;
+  pieceId: ArmorPieceId;
+  parts: ArmorPieceId[];
+  geo: THREE.BufferGeometry;
+  wallsGeo?: THREE.BufferGeometry;
+  doubleSided: boolean;
+  bounds: THREE.Box3;
+  motion: Motion;
+}
+
+interface CachedFlapsTemplate {
+  sig: string;
+  flaps: CachedFlapEntry[];
+  rests: Map<ArmorPieceId, THREE.BufferGeometry>;
+}
+
+let cachedFlaps: CachedFlapsTemplate | null = null;
+
+function piecesSignature(pieces: readonly ArmorPiece[]): string {
+  return pieces
+    .map((p) => {
+      const g = (p.mesh as THREE.SkinnedMesh).geometry;
+      const pos = g.getAttribute('position');
+      const idx = g.index;
+      return `${p.id}:${pos?.count ?? 0}:${idx?.count ?? 0}`;
+    })
+    .join('|');
+}
+
 /**
  * Split the flapped parts into a fixed remainder + moving flaps (flight
  * check only). Returns the flaps and, per split part, its remainder mesh.
+ * Caches the computed split geometries so a second Suit (flight sim preload)
+ * instantiates in <1 ms without re-running polygon cuts or connectivity scans.
  */
 export function buildFlightFlaps(pieces: readonly ArmorPiece[]): {
   flaps: Flap[];
   rests: Map<ArmorPieceId, THREE.SkinnedMesh>;
 } {
+  const sig = piecesSignature(pieces);
+  if (cachedFlaps && cachedFlaps.sig === sig) {
+    const byId = new Map(pieces.map((p) => [p.id, p] as const));
+    const flaps: Flap[] = [];
+    for (const entry of cachedFlaps.flaps) {
+      const piece = byId.get(entry.pieceId);
+      if (!piece) continue;
+      const src = piece.mesh as THREE.SkinnedMesh;
+      const geo = entry.geo.clone();
+      const mesh = skinned(geo, src, `flap-${entry.id}`);
+      if (entry.doubleSided) mesh.material = bothSides(src.material);
+      const walls = entry.wallsGeo ? skinned(entry.wallsGeo.clone(), src, `flap-walls-${entry.id}`) : undefined;
+      flaps.push({
+        id: entry.id,
+        piece,
+        parts: [...entry.parts],
+        mesh,
+        bounds: entry.bounds.clone(),
+        walls,
+        ...entry.motion,
+      });
+    }
+    const rests = new Map<ArmorPieceId, THREE.SkinnedMesh>();
+    for (const [id, rGeo] of cachedFlaps.rests) {
+      const piece = byId.get(id);
+      if (!piece) continue;
+      rests.set(id, skinned(rGeo.clone(), piece.mesh as THREE.SkinnedMesh, `flap-rest-${id}`));
+    }
+    return { flaps, rests };
+  }
+
   const flaps: Flap[] = [];
   const taken = new Map<ArmorPieceId, Set<number>>();
   const rests = new Map<ArmorPieceId, THREE.SkinnedMesh>();
@@ -711,5 +774,35 @@ export function buildFlightFlaps(pieces: readonly ArmorPiece[]): {
     const src = pieces.find((p) => p.id === id)!.mesh as THREE.SkinnedMesh;
     rests.set(id, skinned(soupGeometry(soup), src, `flap-rest-${id}`));
   }
+  // Cache geometry templates (independent clones so disposal of one Suit never corrupts the cache)
+  const restTemplates = new Map<ArmorPieceId, THREE.BufferGeometry>();
+  for (const [id, m] of rests) restTemplates.set(id, m.geometry.clone());
+  cachedFlaps = {
+    sig,
+    flaps: flaps.map((f) => {
+      const mats = Array.isArray(f.mesh.material) ? f.mesh.material : [f.mesh.material];
+      return {
+        id: f.id,
+        pieceId: f.piece.id,
+        parts: [...f.parts],
+        geo: f.mesh.geometry.clone(),
+        wallsGeo: f.walls ? f.walls.geometry.clone() : undefined,
+        doubleSided: mats.every((m) => m.side === THREE.DoubleSide),
+        bounds: f.bounds.clone(),
+        motion: {
+          pivot: f.pivot.clone(),
+          axis: f.axis.clone(),
+          angle: f.angle,
+          lift: f.lift?.clone(),
+          liftEnd: f.liftEnd,
+          swingStart: f.swingStart,
+          swingEnd: f.swingEnd,
+          slide: f.slide?.clone(),
+          slideSpan: f.slideSpan,
+        },
+      };
+    }),
+    rests: restTemplates,
+  };
   return { flaps, rests };
 }

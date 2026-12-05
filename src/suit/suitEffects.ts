@@ -19,6 +19,8 @@ export function createHologramMaterial(): THREE.ShaderMaterial {
       uOpacity: { value: 0 },
       /** Bind-space height of the materialize front (feet → head). */
       uReveal: { value: 0 },
+      /** Bind-space height below which the ghost clears as armor waves lock. */
+      uClipBelow: { value: -0.2 },
       uTime: { value: 0 },
       uShrink: { value: 0.004 },
     },
@@ -55,18 +57,23 @@ export function createHologramMaterial(): THREE.ShaderMaterial {
       uniform vec3 uColor;
       uniform float uOpacity;
       uniform float uReveal;
+      uniform float uClipBelow;
       uniform float uTime;
       varying vec3 vViewNormal;
       varying vec3 vViewDir;
       varying float vBindY;
       void main() {
         if (vBindY > uReveal) discard;
+        // Progressive clear behind locked waves: soft fade + subtle cyan lock band
+        float aboveClip = smoothstep(uClipBelow - 0.14, uClipBelow + 0.04, vBindY);
+        if (aboveClip <= 0.005) discard;
+        float clipBand = smoothstep(0.08, 0.0, abs(vBindY - uClipBelow)) * step(-0.02, uClipBelow);
         float facing = abs(dot(vViewNormal, vViewDir));
         float rim = pow(1.0 - facing, 2.2);
         float lines = step(0.55, fract(vBindY * 120.0 - uTime * 0.9));
         float front = smoothstep(0.07, 0.0, uReveal - vBindY);
-        float a = (0.035 + rim * 0.55) * (0.55 + 0.45 * lines) + front * 0.9;
-        vec3 col = uColor * (0.55 + rim * 1.2 + front * 2.2);
+        float a = ((0.035 + rim * 0.55) * (0.55 + 0.45 * lines) + front * 0.9 + clipBand * 0.45) * aboveClip;
+        vec3 col = uColor * (0.55 + rim * 1.2 + front * 2.2 + clipBand * 1.6);
         gl_FragColor = vec4(col, a * uOpacity);
       }
     `,

@@ -249,6 +249,8 @@ export class Soundscape {
   private wingLastBoom = -99;
   private readonly _wr = new THREE.Vector3();
   /** The helmet view is the pilot's own ears. */
+  /** External muffle floor (0 = open air, >0 = enclosed launch shaft opening up on exit). */
+  muffleFloor = 0;
   private helmet = false;
   /** The ground under the ears: open sea, breakers on the coast, wind in the trees. */
   private sea: Loop | null = null;
@@ -1095,7 +1097,7 @@ export class Soundscape {
     this.observer += ((outside ? 1 : 0) - this.observer) * (1 - Math.exp(-dt / 0.18));
     if (Math.abs(this.observer - (outside ? 1 : 0)) < 1e-3) this.observer = outside ? 1 : 0;
     A.setListener(cam, helmet ? m.vel : this._v.set(0, 0, 0), dt);
-    A.muffle(combat.down > 0 ? 0.65 : helmet ? 0.18 : 0);
+    A.muffle(Math.max(this.muffleFloor, combat.down > 0 ? 0.65 : helmet ? 0.18 : 0));
     this.start();
     this.track.push(this.now, m.pos);
     const sup = THREE.MathUtils.smoothstep(m.mach, 0.95, 1.08);
